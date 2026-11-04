@@ -4,30 +4,20 @@ import { useRoute } from 'vue-router'
 import Button from 'primevue/button'
 import Card from 'primevue/card'
 import Dialog from 'primevue/dialog'
-import InputText from 'primevue/inputtext'
 import MultiSelect from 'primevue/multiselect'
 import Select from 'primevue/select'
 import Tag from 'primevue/tag'
 import { useToast } from 'primevue/usetoast'
 
 import CashEntryDialog from '@/components/cash/CashEntryDialog.vue'
+import CashSettingsDialog from '@/components/cash/CashSettingsDialog.vue'
 import ReceiptViewerDialog from '@/components/cash/ReceiptViewerDialog.vue'
 import { fetchEmployees } from '@/api/employees'
-import {
-  deleteCashAllowance,
-  deleteCashEntry,
-  deleteCashOpening,
-  downloadCashExport,
-  fetchCashBox,
-  putCashAllowance,
-  putCashKeepers,
-  putCashOpening,
-  type CashExportFormat,
-} from '@/api/groupCash'
+import { deleteCashEntry, downloadCashExport, fetchCashBox, putCashKeepers, type CashExportFormat } from '@/api/groupCash'
 import type { CashBoxDetail, CashEntry, CashEntryKind, CashReceipt, Employee } from '@/types/api'
 import { getApiErrorMessage } from '@/utils/apiError'
-import { formatGermanDate, toISODateLocal } from '@/utils/dates'
-import { centsToInput, formatEuro, monthLabel, parseEuroToCents } from '@/utils/money'
+import { formatGermanDate } from '@/utils/dates'
+import { formatEuro, monthLabel } from '@/utils/money'
 
 const route = useRoute()
 const toast = useToast()
@@ -134,98 +124,14 @@ async function exportLedger(format: CashExportFormat) {
   }
 }
 
-/* Anfangsbestand */
-const openingDialog = ref(false)
-const openingDate = ref('')
-const openingCash = ref('')
-const openingSavings = ref('')
-const openingSaving = ref(false)
 const openingYearVisible = computed(() => box.value?.summary.opening_date?.startsWith(year.value) ?? false)
 
-function openOpening() {
-  const s = box.value?.summary
-  const firstEntry = box.value?.entries.at(-1)?.entry_date
-  openingDate.value = s?.opening_date ?? firstEntry ?? toISODateLocal(new Date())
-  openingCash.value = s?.opening_date ? centsToInput(s.opening_cash_cents) : ''
-  openingSavings.value = s?.opening_date ? centsToInput(s.opening_savings_cents) : ''
-  openingDialog.value = true
-}
-
-async function saveOpening() {
-  const cash = parseEuroToCents(openingCash.value || '0')
-  const savings = parseEuroToCents(openingSavings.value || '0')
-  if (cash == null || savings == null) {
-    toast.add({ severity: 'warn', summary: 'Bitte gültige Beträge eingeben, z. B. 42,50.', life: 8000 })
-    return
-  }
-  if (!openingDate.value) {
-    toast.add({ severity: 'warn', summary: 'Bitte den Stichtag angeben.', life: 8000 })
-    return
-  }
-  openingSaving.value = true
-  try {
-    await putCashOpening(groupId.value, { date: openingDate.value, cash_cents: cash, savings_cents: savings })
-    openingDialog.value = false
-    await load()
-  } catch (e) {
-    toast.add({ severity: 'error', summary: 'Speichern nicht möglich', detail: getApiErrorMessage(e), life: 10000 })
-  } finally {
-    openingSaving.value = false
-  }
-}
-
-async function removeOpening() {
-  if (!confirm('Anfangsbestand löschen? Kassenstand und Ansparkonto werden ohne ihn neu berechnet.')) return
-  try {
-    await deleteCashOpening(groupId.value)
-    openingDialog.value = false
-    await load()
-  } catch (e) {
-    toast.add({ severity: 'error', summary: 'Löschen fehlgeschlagen', detail: getApiErrorMessage(e), life: 10000 })
-  }
-}
+/* Einstellungen: Anfangsbestand und Monatsanspruch */
+const settingsDialog = ref(false)
 
 /* Belege ansehen */
 const viewing = ref<CashReceipt | null>(null)
 
-/* Monatsanspruch */
-const allowanceFrom = ref(toISODateLocal(new Date()).slice(0, 7))
-const allowanceAmount = ref('')
-const allowanceSaving = ref(false)
-
-async function saveAllowance() {
-  const cents = parseEuroToCents(allowanceAmount.value)
-  if (cents == null) {
-    toast.add({ severity: 'warn', summary: 'Bitte einen gültigen Betrag eingeben, z. B. 100,00.', life: 8000 })
-    return
-  }
-  if (!allowanceFrom.value) {
-    toast.add({ severity: 'warn', summary: 'Bitte den Monat angeben, ab dem der Betrag gilt.', life: 8000 })
-    return
-  }
-  allowanceSaving.value = true
-  try {
-    await putCashAllowance(groupId.value, allowanceFrom.value, cents)
-    allowanceAmount.value = ''
-    await load()
-  } catch (e) {
-    toast.add({ severity: 'error', summary: 'Speichern fehlgeschlagen', detail: getApiErrorMessage(e), life: 10000 })
-  } finally {
-    allowanceSaving.value = false
-  }
-}
-
-async function removeAllowance(id: number, from: string) {
-  if (!confirm(`Anspruch ab ${monthLabel(from)} löschen? Das Ansparkonto wird neu berechnet.`)) return
-  try {
-    await deleteCashAllowance(groupId.value, id)
-    await load()
-  } catch (e) {
-    toast.add({ severity: 'error', summary: 'Löschen fehlgeschlagen', detail: getApiErrorMessage(e), life: 10000 })
-  }
-}
-
-const allowancesDesc = computed(() => [...(box.value?.allowances ?? [])].reverse())
 const months = computed(() => box.value?.summary.months ?? [])
 const showAllMonths = ref(false)
 const visibleMonths = computed(() => (showAllMonths.value ? months.value : months.value.slice(0, 6)))
@@ -275,28 +181,42 @@ async function saveKeepers() {
     <p v-else-if="err" class="err">{{ err }}</p>
     <template v-else-if="box">
       <div class="head">
-        <div>
-          <RouterLink to="/cash-boxes" class="back">← Alle Gruppenkassen</RouterLink>
+        <RouterLink to="/cash-boxes" class="back">← Alle Gruppenkassen</RouterLink>
+        <div class="title-row">
           <h2 class="name" data-testid="cash-box-name">{{ box.group_name }}</h2>
-          <p class="muted small">
-            Kassenwarte:
-            <template v-if="box.keepers.length">{{ box.keepers.map((k) => k.display_name).join(', ') }}</template>
-            <template v-else>noch keine</template>
-            <Button
-              v-if="box.can_manage_keepers"
-              label="ändern"
-              link
-              size="small"
-              class="inline-btn"
-              data-testid="cash-keepers-edit"
-              @click="openKeepers"
-            />
-          </p>
-          <p v-if="!box.can_edit" class="readonly small">Nur Lesezugriff</p>
+          <Button
+            icon="pi pi-cog"
+            text
+            rounded
+            severity="secondary"
+            aria-label="Kasseneinstellungen"
+            title="Anfangsbestand und Monatsanspruch"
+            data-testid="cash-settings"
+            @click="settingsDialog = true"
+          />
         </div>
-        <div v-if="box.can_edit" class="actions">
-          <Button label="Ausgabe" icon="pi pi-minus" severity="danger" outlined data-testid="cash-new-expense" @click="openNew('expense')" />
-          <Button label="Einnahme" icon="pi pi-plus" severity="success" outlined data-testid="cash-new-income" @click="openNew('income')" />
+        <div class="meta">
+          <div>
+            <p class="muted small keepers">
+              Kassenwarte:
+              <template v-if="box.keepers.length">{{ box.keepers.map((k) => k.display_name).join(', ') }}</template>
+              <template v-else>noch keine</template>
+              <Button
+                v-if="box.can_manage_keepers"
+                label="ändern"
+                link
+                size="small"
+                class="inline-btn"
+                data-testid="cash-keepers-edit"
+                @click="openKeepers"
+              />
+            </p>
+            <p v-if="!box.can_edit" class="readonly small">Nur Lesezugriff</p>
+          </div>
+          <div v-if="box.can_edit" class="actions">
+            <Button label="Ausgabe" icon="pi pi-minus" severity="danger" outlined data-testid="cash-new-expense" @click="openNew('expense')" />
+            <Button label="Einnahme" icon="pi pi-plus" severity="success" outlined data-testid="cash-new-income" @click="openNew('income')" />
+          </div>
         </div>
       </div>
 
@@ -344,10 +264,20 @@ async function saveKeepers() {
               </template>
             </p>
             <ul class="entries">
-              <li v-for="e in visibleEntries" :key="e.id" class="entry" data-testid="cash-entry">
+              <li
+                v-for="e in visibleEntries"
+                :key="e.id"
+                class="entry"
+                :class="{ clickable: box.can_edit }"
+                data-testid="cash-entry"
+              >
                 <div class="entry-main">
                   <div class="entry-text">
-                    <span class="entry-title">{{ entryTitle(e) }}</span>
+                    <!-- Der Titel-Button deckt per ::after die ganze Karte ab, damit ein Tipp irgendwo darauf die Buchung öffnet. -->
+                    <button v-if="box.can_edit" type="button" class="entry-title entry-open" data-testid="cash-entry-open" @click="openEdit(e)">
+                      {{ entryTitle(e) }}
+                    </button>
+                    <span v-else class="entry-title">{{ entryTitle(e) }}</span>
                     <span class="muted small">
                       {{ formatGermanDate(e.entry_date) }}
                       <template v-if="e.kind === 'income'"> · {{ sourceLabel[e.source] }}</template>
@@ -363,26 +293,32 @@ async function saveKeepers() {
                     <span v-if="e.kind === 'expense' && e.source === 'savings'" class="muted small">aus Ansparkonto</span>
                     <span v-else class="muted small">Stand {{ formatEuro(e.balance_after_cents) }}</span>
                   </div>
+                  <Button
+                    v-if="box.can_edit"
+                    icon="pi pi-trash"
+                    text
+                    rounded
+                    size="small"
+                    severity="danger"
+                    aria-label="Löschen"
+                    class="entry-delete"
+                    data-testid="cash-entry-delete"
+                    @click="removeEntry(e)"
+                  />
                 </div>
-                <div class="entry-foot">
-                  <div class="receipts">
-                    <button
-                      v-for="r in e.receipts"
-                      :key="r.id"
-                      type="button"
-                      class="receipt"
-                      data-testid="cash-receipt"
-                      @click="viewing = r"
-                    >
-                      <span class="pi" :class="r.content_type === 'application/pdf' ? 'pi-file-pdf' : 'pi-image'" aria-hidden="true" />
-                      {{ r.filename }}
-                    </button>
-                    <Tag v-if="e.kind === 'expense' && !e.receipts.length" value="Beleg fehlt" severity="warn" />
-                  </div>
-                  <div v-if="box.can_edit" class="entry-actions">
-                    <Button icon="pi pi-pencil" text rounded size="small" aria-label="Bearbeiten" data-testid="cash-entry-edit" @click="openEdit(e)" />
-                    <Button icon="pi pi-trash" text rounded size="small" severity="danger" aria-label="Löschen" @click="removeEntry(e)" />
-                  </div>
+                <div v-if="e.receipts.length || e.kind === 'expense'" class="receipts">
+                  <button
+                    v-for="r in e.receipts"
+                    :key="r.id"
+                    type="button"
+                    class="receipt"
+                    data-testid="cash-receipt"
+                    @click="viewing = r"
+                  >
+                    <span class="pi" :class="r.content_type === 'application/pdf' ? 'pi-file-pdf' : 'pi-image'" aria-hidden="true" />
+                    {{ r.filename }}
+                  </button>
+                  <Tag v-if="e.kind === 'expense' && !e.receipts.length" value="Beleg fehlt" severity="warn" />
                 </div>
               </li>
             </ul>
@@ -395,67 +331,24 @@ async function saveKeepers() {
       </Card>
 
       <Card>
-        <template #title>Anfangsbestand</template>
-        <template #content>
-          <p v-if="box.summary.opening_date" class="opening-text">
-            Am {{ formatGermanDate(box.summary.opening_date) }} lagen
-            <strong>{{ formatEuro(box.summary.opening_cash_cents) }}</strong> in der Kasse und
-            <strong>{{ formatEuro(box.summary.opening_savings_cents) }}</strong> im Ansparkonto.
-          </p>
-          <p v-else class="muted small opening-text">
-            Wenn die Kasse schon vor der Erfassung hier Geld hatte, tragen Sie den Bestand von Kasse und Ansparkonto
-            zum Stichtag ein. Buchungen beginnen dann am Stichtag.
-          </p>
-          <Button
-            v-if="box.can_edit"
-            :label="box.summary.opening_date ? 'Anfangsbestand ändern' : 'Anfangsbestand eintragen'"
-            size="small"
-            severity="secondary"
-            outlined
-            data-testid="cash-opening-edit"
-            @click="openOpening"
-          />
-        </template>
-      </Card>
-
-      <Card>
-        <template #title>Monatsanspruch und Ansparkonto</template>
+        <template #title>Ansparkonto</template>
         <template #content>
           <p class="muted small explain">
             Was der Kasse in einem Monat zusteht, aber nicht als Monatsbetrag ausgezahlt wird, geht am Monatsende ins
             Ansparkonto. Aus dem Ansparkonto kann über „Einnahme → Aus Ansparkonto“ in die Kasse gebucht oder eine Ausgabe
             direkt bezahlt werden („Ausgabe → Direkt aus Ansparkonto“).
           </p>
-
-          <h3 class="sub">Anspruch pro Monat</h3>
-          <p v-if="!allowancesDesc.length" class="muted small">Noch kein Monatsanspruch eingetragen.</p>
-          <ul v-else class="allowances">
-            <li v-for="a in allowancesDesc" :key="a.id" data-testid="cash-allowance">
-              <span>ab {{ monthLabel(a.valid_from) }}: <strong>{{ formatEuro(a.amount_cents) }}</strong></span>
-              <Button
-                v-if="box.can_edit"
-                icon="pi pi-trash"
-                text
-                rounded
-                size="small"
-                severity="secondary"
-                aria-label="Anspruch löschen"
-                @click="removeAllowance(a.id, a.valid_from)"
-              />
-            </li>
-          </ul>
-          <div v-if="box.can_edit" class="allowance-form">
-            <div>
-              <label for="al-from">Gültig ab</label>
-              <input id="al-from" v-model="allowanceFrom" type="month" class="p-inputtext p-component w" />
-            </div>
-            <div>
-              <label for="al-amount">Betrag pro Monat (€)</label>
-              <InputText id="al-amount" v-model="allowanceAmount" inputmode="decimal" placeholder="100,00" class="w" />
-            </div>
-            <Button label="Speichern" :loading="allowanceSaving" data-testid="cash-allowance-save" @click="saveAllowance" />
-          </div>
-
+          <p v-if="!box.allowances.length" class="muted small">
+            Noch kein Monatsanspruch eingetragen.
+            <Button
+              v-if="box.can_edit"
+              label="Jetzt eintragen"
+              link
+              size="small"
+              class="inline-btn"
+              @click="settingsDialog = true"
+            />
+          </p>
           <template v-if="months.length">
             <h3 class="sub">Verlauf</h3>
             <div class="table-wrap">
@@ -501,31 +394,7 @@ async function saveKeepers() {
       />
       <ReceiptViewerDialog :group-id="box.group_id" :receipt="viewing" @close="viewing = null" />
 
-      <Dialog
-        v-model:visible="openingDialog"
-        modal
-        header="Anfangsbestand"
-        :style="{ width: 'min(480px, 96vw)' }"
-        :breakpoints="{ '600px': '100vw' }"
-      >
-        <div class="opening-form">
-          <p class="muted small">
-            Bestand am Stichtag, bevor die Kasse hier geführt wurde. Monatsbeträge ab dem Monat des Stichtags laufen
-            weiter ins Ansparkonto.
-          </p>
-          <label for="op-date">Stichtag</label>
-          <input id="op-date" v-model="openingDate" type="date" :max="toISODateLocal(new Date())" class="p-inputtext p-component w" />
-          <label for="op-cash">Bargeld in der Kasse (€)</label>
-          <InputText id="op-cash" v-model="openingCash" inputmode="decimal" placeholder="0,00" class="w" />
-          <label for="op-savings">Guthaben im Ansparkonto (€)</label>
-          <InputText id="op-savings" v-model="openingSavings" inputmode="decimal" placeholder="0,00" class="w" />
-        </div>
-        <template #footer>
-          <Button v-if="box.summary.opening_date" label="Löschen" severity="danger" text @click="removeOpening" />
-          <Button label="Abbrechen" severity="secondary" text @click="openingDialog = false" />
-          <Button label="Speichern" :loading="openingSaving" data-testid="cash-opening-save" @click="saveOpening" />
-        </template>
-      </Dialog>
+      <CashSettingsDialog v-model:visible="settingsDialog" :box="box" @saved="load" />
 
       <Dialog
         v-model:visible="keeperDialog"
@@ -563,10 +432,23 @@ async function saveKeepers() {
 }
 .head {
   display: flex;
+  flex-direction: column;
+}
+.title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.meta {
+  display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: flex-end;
   gap: 0.75rem;
+}
+.keepers {
+  margin: 0;
 }
 .back {
   font-size: 0.85rem;
@@ -655,12 +537,54 @@ async function saveKeepers() {
 .entry:first-child {
   border-top: none;
 }
+.entry.clickable {
+  position: relative;
+  margin: 0 -0.5rem;
+  padding-left: 0.5rem;
+  padding-right: 0.5rem;
+  border-radius: 8px;
+}
+.entry.clickable:active {
+  background: #f1f5f9;
+}
+@media (hover: hover) {
+  .entry.clickable:hover {
+    background: #f1f5f9;
+  }
+}
+.entry.clickable:has(.entry-open:focus-visible) {
+  outline: 2px solid #a5b4fc;
+  outline-offset: -2px;
+}
+.entry-open {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.entry-open:focus-visible {
+  outline: none;
+}
+.entry-open::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 8px;
+}
+.entry.clickable .receipts,
+.entry.clickable .entry-delete {
+  position: relative;
+  z-index: 1;
+}
 .entry-main {
   display: flex;
-  justify-content: space-between;
+  align-items: flex-start;
   gap: 0.75rem;
 }
 .entry-text {
+  flex: 1;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -682,12 +606,6 @@ async function saveKeepers() {
 }
 .neg {
   color: #b91c1c;
-}
-.entry-foot {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 0.5rem;
 }
 .receipts {
   display: flex;
@@ -715,9 +633,9 @@ async function saveKeepers() {
   background: #eef2ff;
   border-color: #a5b4fc;
 }
-.entry-actions {
-  display: flex;
+.entry-delete {
   flex-shrink: 0;
+  margin: -0.25rem -0.25rem 0 -0.5rem;
 }
 .export {
   display: flex;
@@ -735,19 +653,6 @@ async function saveKeepers() {
   color: #475569;
   font-weight: 600;
 }
-.opening-text {
-  margin-top: 0;
-}
-.opening-form {
-  display: flex;
-  flex-direction: column;
-  gap: 0.4rem;
-}
-.opening-form label {
-  font-size: 0.85rem;
-  color: #64748b;
-  margin-top: 0.35rem;
-}
 .explain {
   margin-top: 0;
 }
@@ -755,34 +660,6 @@ async function saveKeepers() {
   font-size: 0.95rem;
   margin: 1rem 0 0.5rem;
   color: #0f172a;
-}
-.allowances {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.allowances li {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  max-width: 24rem;
-}
-.allowance-form {
-  display: grid;
-  grid-template-columns: 1fr 1fr auto;
-  gap: 0.75rem;
-  align-items: end;
-  margin-top: 0.5rem;
-  max-width: 36rem;
-}
-.allowance-form > div {
-  display: flex;
-  flex-direction: column;
-  gap: 0.3rem;
-}
-.allowance-form label {
-  font-size: 0.85rem;
-  color: #64748b;
 }
 .w {
   width: 100%;
@@ -835,12 +712,6 @@ async function saveKeepers() {
   }
   .actions > * {
     flex: 1;
-  }
-  .allowance-form {
-    grid-template-columns: 1fr 1fr;
-  }
-  .allowance-form > :last-child {
-    grid-column: span 2;
   }
 }
 </style>

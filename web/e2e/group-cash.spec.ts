@@ -79,9 +79,12 @@ test('Kassenwart bucht Monatsbetrag, Ansparkonto und Ausgabe mit Beleg; Leitung 
   await useSession(page, keeper, '/cash-boxes')
   await expect(page).toHaveURL(new RegExp(`/cash-boxes/${groupId}$`))
   await expect(page.getByTestId('nav-cash-boxes')).toBeVisible()
+  await page.getByTestId('cash-settings').click()
   await page.locator('#al-from').fill(monthsAgo(2))
   await page.locator('#al-amount').fill('100,00')
   await page.getByTestId('cash-allowance-save').click()
+  await expect(page.getByTestId('cash-allowance')).toHaveCount(1)
+  await page.getByTestId('cash-settings-close').click()
   await expect(page.getByTestId('cash-savings')).toHaveText(/200,00\s€/)
 
   // Monatsbetrag des laufenden Monats.
@@ -116,10 +119,22 @@ test('Kassenwart bucht Monatsbetrag, Ansparkonto und Ausgabe mit Beleg; Leitung 
   await expect(zoo.getByTestId('cash-receipt')).toHaveCount(2)
   await expect(page.getByTestId('cash-balance')).toHaveText(/49,50\s€/)
 
+  // Klick auf die Karte öffnet die Buchung, Klick auf einen Beleg nur den Beleg.
+  await zoo.click()
+  await expect(page.locator('#ce-desc')).toHaveValue('Ausflug Zoo')
+  await page.keyboard.press('Escape')
+  await expect(page.locator('#ce-desc')).toHaveCount(0)
+  await zoo.getByTestId('cash-receipt').first().click()
+  await expect(page.getByRole('dialog', { name: /\.pdf$/ })).toBeVisible()
+  await expect(page.locator('#ce-desc')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+
   // Leitung sieht alles, kann Belege öffnen, aber nicht buchen.
   await useSession(page, admin, `/cash-boxes/${groupId}`)
   await expect(page.getByTestId('cash-balance')).toHaveText(/49,50\s€/)
-  await expect(page.getByTestId('cash-entry-edit')).toHaveCount(0)
+  await expect(page.getByTestId('cash-entry-delete')).toHaveCount(0)
+  await page.getByTestId('cash-entry').first().click()
+  await expect(page.locator('#ce-desc')).toHaveCount(0)
   const receipts = (await (
     await request.get(`/api/v1/cash-boxes/${groupId}`, { headers: authHeaders(admin.token) })
   ).json()) as { entries: { receipts: { id: number }[] }[] }
@@ -157,11 +172,13 @@ test('Anfangsbestand und Kassenbuch-Export', async ({ page, request }) => {
 
   const today = new Date().toISOString().slice(0, 10)
   await useSession(page, keeper, `/cash-boxes/${groupId}`)
-  await page.getByTestId('cash-opening-edit').click()
+  await page.getByTestId('cash-settings').click()
   await page.locator('#op-date').fill(today)
   await page.locator('#op-cash').fill('42,50')
   await page.locator('#op-savings').fill('300')
   await page.getByTestId('cash-opening-save').click()
+  await expect(page.getByTestId('cash-settings-opening')).toContainText('42,50')
+  await page.getByTestId('cash-settings-close').click()
   await expect(page.getByTestId('cash-balance')).toHaveText(/42,50\s€/)
   await expect(page.getByTestId('cash-savings')).toHaveText(/300,00\s€/)
   await expect(page.getByTestId('cash-opening-row')).toContainText('42,50')
