@@ -85,3 +85,4 @@ jobs:
         with:
           name: nfc-time-tracking-windows-msi
           path: installer/windows/dist/*.msi
+          retention-days: 7 # Org-weiter Artefakt-Speicher ist knapp

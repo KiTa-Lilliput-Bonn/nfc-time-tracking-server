@@ -70,6 +70,7 @@ jobs:
         with:
           name: release-linux
           path: distrel/nfc-time-tracker-server_${{ github.ref_name }}_linux_amd64.tar.gz
+          retention-days: 1 # nur Zwischenablage bis zum Release; Dateien liegen dauerhaft am GitHub-Release
 
   build-macos:
     needs: validate-tag
@@ -119,6 +120,7 @@ jobs:
         with:
           name: release-macos
           path: distrel/nfc-time-tracker-server_${{ github.ref_name }}_darwin_arm64.tar.gz
+          retention-days: 1 # nur Zwischenablage bis zum Release; Dateien liegen dauerhaft am GitHub-Release
 
   build-windows:
     needs: validate-tag
@@ -191,6 +193,7 @@ jobs:
         with:
           name: release-windows
           path: distrel/*
+          retention-days: 1 # nur Zwischenablage bis zum Release; Dateien liegen dauerhaft am GitHub-Release
 
   build-docker:
     needs: validate-tag
