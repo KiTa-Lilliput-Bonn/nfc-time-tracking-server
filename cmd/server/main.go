@@ -276,6 +276,7 @@ func main() {
 		Settings:              settings,
 		ShiftAlertDismissals:  sqlite.NewShiftAlertDismissalStore(db),
 		ChangeRequests:        sqlite.NewChangeRequestStore(db),
+		ChildSick:             sqlite.NewChildSickStore(db),
 		GroupCash:             sqlite.NewGroupCashStore(db),
 		Kibiz:                 sqlite.NewKibizStore(db),
 		Attendance:            attendance,

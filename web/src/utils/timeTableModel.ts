@@ -203,7 +203,7 @@ function calendarDayKey(s: string): string {
 
 function absenceCreditHoursFallback(abs: Absence | undefined, dailyHours: number): number {
   if (!abs || dailyHours <= 0) return 0
-  if (abs.absence_type === 'vacation' || abs.absence_type === 'sick' || abs.absence_type === 'other') {
+  if (abs.absence_type === 'vacation' || abs.absence_type === 'sick' || abs.absence_type === 'child_sick' || abs.absence_type === 'other') {
     return abs.half_day ? dailyHours / 2 : dailyHours
   }
   return 0
@@ -305,7 +305,9 @@ export function buildTimeTableRows(opts: {
           ? 'Urlaub'
           : abs.absence_type === 'sick'
             ? 'Krank'
-            : abs.absence_type === 'compensation_day'
+            : abs.absence_type === 'child_sick'
+              ? 'Kind krank'
+              : abs.absence_type === 'compensation_day'
               ? 'Ausgleichstag'
               : 'Abwesend'
       const label = t + (abs.half_day ? ' (½)' : '')
@@ -629,6 +631,7 @@ export function hasBlockingAbsenceForCalendar(abs?: Absence): boolean {
   return (
     abs.absence_type === 'vacation' ||
     abs.absence_type === 'sick' ||
+    abs.absence_type === 'child_sick' ||
     abs.absence_type === 'other' ||
     abs.absence_type === 'compensation_day'
   )
@@ -661,7 +664,7 @@ export function dayStatusClass(
   const absMap = absenceByDate(absences)
   const abs = absMap[workDate]
   if (abs?.absence_type === 'vacation') return 'col-vacation'
-  if (abs?.absence_type === 'sick') return 'col-sick'
+  if (abs?.absence_type === 'sick' || abs?.absence_type === 'child_sick') return 'col-sick'
   if (abs?.absence_type === 'compensation_day') return 'col-compensation'
   if (abs?.absence_type === 'other') return 'col-other'
   return ''

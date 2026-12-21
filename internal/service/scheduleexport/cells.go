@@ -79,7 +79,7 @@ func (d *weekCellData) cellValue(u *model.User, dayIdx int, date time.Time) stri
 			return ""
 		case model.AbsenceCompensationDay:
 			return "AT"
-		case model.AbsenceSick:
+		case model.AbsenceSick, model.AbsenceChildSick:
 			return "xxx"
 		case model.AbsenceOther:
 			return otherAbsenceLabel(abs)

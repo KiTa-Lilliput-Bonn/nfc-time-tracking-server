@@ -147,6 +147,8 @@ export function absenceLabel(a: Pick<Absence, 'absence_type' | 'half_day'>): str
       return `Urlaub${half}`
     case 'sick':
       return `krank${half}`
+    case 'child_sick':
+      return `Kind krank${half}`
     case 'compensation_day':
       return `Ausgleich${half}`
     default:

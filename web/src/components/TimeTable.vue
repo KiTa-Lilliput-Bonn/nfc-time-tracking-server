@@ -72,7 +72,7 @@ function rowClass(data: TimeTableRow) {
   const abs = absByDate.value[data.workDate]
   if (holByDate.value[data.workDate]) return 'row-holiday'
   if (abs?.absence_type === 'vacation') return 'row-vacation'
-  if (abs?.absence_type === 'sick') return 'row-sick'
+  if (abs?.absence_type === 'sick' || abs?.absence_type === 'child_sick') return 'row-sick'
   if (abs?.absence_type === 'compensation_day') return 'row-compensation'
   if (abs?.absence_type === 'other') return 'row-other'
   return ''

@@ -19,6 +19,7 @@ import {
   requestStatusSeverity,
   requestSummary,
 } from '@/utils/changeRequests'
+import { formatDays } from '@/utils/hours'
 import { formatGermanDateTime } from '@/utils/dates'
 
 const toast = useToast()
@@ -121,6 +122,11 @@ onMounted(() => void load())
           <Tag :value="requestStatusLabel[r.status]" :severity="requestStatusSeverity[r.status]" />
         </div>
         <div class="summary">{{ requestSummary(r) }}</div>
+        <div v-if="r.child_sick" class="muted small" data-testid="request-child-sick">
+          Kinderkrankentage {{ r.child_sick.year }}: bisher {{ formatDays(r.child_sick.taken) }}
+          <template v-if="r.child_sick.profile_year > 0">von {{ formatDays(r.child_sick.entitlement) }}</template>
+          genommen<template v-if="r.child_sick.profile_year === 0"> (keine Angaben zu Kindern hinterlegt)</template>
+        </div>
         <div v-if="r.reason" class="reason">Grund: {{ r.reason }}</div>
         <div class="muted small">Gestellt am {{ formatGermanDateTime(r.created_at) }}</div>
         <div v-if="r.status !== 'pending'" class="muted small">

@@ -16,6 +16,7 @@ import (
 	"nfc-time-tracking-server/internal/api/response"
 	"nfc-time-tracking-server/internal/audit"
 	"nfc-time-tracking-server/internal/model"
+	"nfc-time-tracking-server/internal/service/childsick"
 	"nfc-time-tracking-server/internal/service/compensationday"
 	"nfc-time-tracking-server/internal/service/fixednonwork"
 	"nfc-time-tracking-server/internal/store"
@@ -71,10 +72,13 @@ type ChangeRequestHandler struct {
 	FixedNonWorkWeekdays  store.FixedNonWorkWeekdaysStore
 	Holidays              store.HolidayStore
 	ClosureDays           store.ClosureDayStore
-	Audit                 *audit.Logger
+	// ChildSick/Settings: Zähler für Kinderkrankentage in der Antragsliste (optional).
+	ChildSick store.ChildSickStore
+	Settings  store.SettingsStore
+	Audit     *audit.Logger
 }
 
-// maxVacationRequestDays limits the calendar span of one vacation request.
+// maxVacationRequestDays limits the calendar span of one vacation or child-sick request.
 const maxVacationRequestDays = 62
 
 // requestError is a user-facing validation or conflict error.
@@ -108,6 +112,8 @@ type changeRequestResponse struct {
 	DecidedByName   string   `json:"decided_by_name,omitempty"`
 	VacationDays    float64  `json:"vacation_days,omitempty"`
 	VacationDates   []string `json:"vacation_dates,omitempty"`
+	// ChildSick: Kinderkrankentage im Jahr des Antrags (bereits eingetragen, ohne diesen Antrag).
+	ChildSick *model.ChildSickBalance `json:"child_sick,omitempty"`
 }
 
 type changeRequestBody struct {
@@ -120,6 +126,19 @@ type changeRequestBody struct {
 	DateTo       string                  `json:"date_to"`
 	HalfDay      bool                    `json:"half_day"`
 	Reason       string                  `json:"reason"`
+}
+
+func requestKindLabelDE(k model.ChangeRequestKind) string {
+	switch k {
+	case model.RequestChildSick:
+		return "Kind krank"
+	case model.RequestVacation:
+		return "Urlaub"
+	case model.RequestTimeEntry:
+		return "Zeit nachtragen"
+	default:
+		return "Zeitkorrektur"
+	}
 }
 
 type decisionBody struct {
@@ -161,9 +180,18 @@ func validateTimesOnDay(day string, in, out *time.Time) error {
 	return nil
 }
 
-// vacationDates returns the dates in [from,to] that count as vacation days for userID
+// absenceKindFor maps a date-range request kind to the absence type it creates on approval.
+func absenceKindFor(kind model.ChangeRequestKind) (model.AbsenceType, string) {
+	if kind == model.RequestChildSick {
+		return model.AbsenceChildSick, "Kinderkrankentag"
+	}
+	return model.AbsenceVacation, "Urlaub"
+}
+
+// absenceDates returns the dates in [from,to] that a vacation or child-sick request books for userID
 // (weekends, fixed non-work weekdays, holidays and closure days are skipped).
-func (h *ChangeRequestHandler) vacationDates(ctx context.Context, userID int, from, to string) ([]string, error) {
+func (h *ChangeRequestHandler) absenceDates(ctx context.Context, kind model.ChangeRequestKind, userID int, from, to string) ([]string, error) {
+	_, noun := absenceKindFor(kind)
 	a, err := time.ParseInLocation("2006-01-02", from, time.Local)
 	if err != nil {
 		return nil, badRequest("Ungültiges Startdatum.")
@@ -176,14 +204,14 @@ func (h *ChangeRequestHandler) vacationDates(ctx context.Context, userID int, fr
 		return nil, badRequest("Das Enddatum liegt vor dem Startdatum.")
 	}
 	if b.Sub(a) > time.Duration(maxVacationRequestDays)*24*time.Hour {
-		return nil, badRequest("Ein Urlaubsantrag darf höchstens %d Kalendertage umfassen.", maxVacationRequestDays)
+		return nil, badRequest("Ein Antrag darf höchstens %d Kalendertage umfassen.", maxVacationRequestDays)
 	}
 	var out []string
 	var lastErr error
 	for d := a; !d.After(b); d = d.AddDate(0, 0, 1) {
 		ds := d.Format("2006-01-02")
 		fixed := fixednonwork.WeekdaysForUserDate(ctx, h.FixedNonWorkWeekdays, userID, ds)
-		if err := validateVacationAbsenceDate(ctx, h.Holidays, h.ClosureDays, fixed, ds); err != nil {
+		if err := validateWorkdayAbsenceDate(ctx, h.Holidays, h.ClosureDays, fixed, ds, noun); err != nil {
 			lastErr = err
 			continue
 		}
@@ -193,7 +221,7 @@ func (h *ChangeRequestHandler) vacationDates(ctx context.Context, userID int, fr
 		if from == to && lastErr != nil {
 			return nil, badRequest("%s", lastErr.Error())
 		}
-		return nil, badRequest("Im gewählten Zeitraum liegt kein Arbeitstag, für den Urlaub nötig wäre.")
+		return nil, badRequest("Im gewählten Zeitraum liegt kein Arbeitstag, für den %s nötig wäre.", noun)
 	}
 	return out, nil
 }
@@ -286,27 +314,30 @@ func (h *ChangeRequestHandler) validateNew(ctx context.Context, userID int, body
 		}
 		c.WorkDate = body.WorkDate
 		c.PunchIn, c.PunchOut = body.PunchIn, body.PunchOut
-	case model.RequestVacation:
+	case model.RequestVacation, model.RequestChildSick:
+		_, noun := absenceKindFor(body.Kind)
 		if body.DateTo == "" {
 			body.DateTo = body.DateFrom
 		}
 		if body.HalfDay && body.DateFrom != body.DateTo {
-			return nil, badRequest("Ein halber Urlaubstag ist nur für einen einzelnen Tag möglich.")
+			return nil, badRequest("Ein halber %s ist nur für einen einzelnen Tag möglich.", map[string]string{"Urlaub": "Urlaubstag", "Kinderkrankentag": "Kinderkrankentag"}[noun])
 		}
-		dates, err := h.vacationDates(ctx, userID, body.DateFrom, body.DateTo)
+		dates, err := h.absenceDates(ctx, body.Kind, userID, body.DateFrom, body.DateTo)
 		if err != nil {
 			return nil, err
 		}
 		if err := h.checkNoAbsences(ctx, userID, dates); err != nil {
 			return nil, err
 		}
-		open, err := h.pending(ctx, userID, model.RequestVacation)
-		if err != nil {
-			return nil, err
-		}
-		for _, p := range open {
-			if p.DateFrom <= body.DateTo && body.DateFrom <= p.DateTo {
-				return nil, conflict("Für diesen Zeitraum gibt es schon einen offenen Urlaubsantrag.")
+		for _, k := range []model.ChangeRequestKind{model.RequestVacation, model.RequestChildSick} {
+			open, err := h.pending(ctx, userID, k)
+			if err != nil {
+				return nil, err
+			}
+			for _, p := range open {
+				if p.DateFrom <= body.DateTo && body.DateFrom <= p.DateTo {
+					return nil, conflict("Für diesen Zeitraum gibt es schon einen offenen Antrag (%s).", requestKindLabelDE(k))
+				}
 			}
 		}
 		c.DateFrom, c.DateTo, c.HalfDay = body.DateFrom, body.DateTo, body.HalfDay
@@ -335,12 +366,20 @@ func (h *ChangeRequestHandler) toResponses(ctx context.Context, list []model.Cha
 		if c.DecidedBy != nil {
 			r.DecidedByName = name(*c.DecidedBy)
 		}
-		if c.Kind == model.RequestVacation {
-			if dates, err := h.vacationDates(ctx, c.UserID, c.DateFrom, c.DateTo); err == nil {
+		if c.Kind == model.RequestVacation || c.Kind == model.RequestChildSick {
+			if dates, err := h.absenceDates(ctx, c.Kind, c.UserID, c.DateFrom, c.DateTo); err == nil {
 				r.VacationDates = dates
 				r.VacationDays = float64(len(dates))
 				if c.HalfDay {
 					r.VacationDays = 0.5
+				}
+			}
+		}
+		if c.Kind == model.RequestChildSick && h.ChildSick != nil && len(c.DateFrom) >= 4 {
+			if y, err := strconv.Atoi(c.DateFrom[:4]); err == nil {
+				if b, err := childsick.Compute(ctx, h.ChildSick, h.Absences, h.Settings, c.UserID, y); err == nil {
+					b.Dates = nil
+					r.ChildSick = b
 				}
 			}
 		}
@@ -625,8 +664,9 @@ func (h *ChangeRequestHandler) apply(ctx context.Context, c *model.ChangeRequest
 			TargetUserID: auditTarget(c.UserID),
 			Summary:      audit.JSONSummary(map[string]any{"work_date": c.WorkDate, "source": "manual", "change_request_id": c.ID}),
 		})
-	case model.RequestVacation:
-		dates, err := h.vacationDates(ctx, c.UserID, c.DateFrom, c.DateTo)
+	case model.RequestVacation, model.RequestChildSick:
+		absType, noun := absenceKindFor(c.Kind)
+		dates, err := h.absenceDates(ctx, c.Kind, c.UserID, c.DateFrom, c.DateTo)
 		if err != nil {
 			return err
 		}
@@ -635,12 +675,12 @@ func (h *ChangeRequestHandler) apply(ctx context.Context, c *model.ChangeRequest
 		}
 		created := make([]int, 0, len(dates))
 		for _, ds := range dates {
-			a := &model.Absence{UserID: c.UserID, AbsenceDate: ds, AbsenceType: model.AbsenceVacation, HalfDay: c.HalfDay, CreatedBy: by}
+			a := &model.Absence{UserID: c.UserID, AbsenceDate: ds, AbsenceType: absType, HalfDay: c.HalfDay, CreatedBy: by}
 			if err := h.Absences.Create(ctx, a); err != nil {
 				for _, id := range created {
 					_ = h.Absences.Delete(ctx, id)
 				}
-				return conflict("Urlaub am %s konnte nicht eingetragen werden.", formatAbsenceDateDE(ds))
+				return conflict("%s am %s konnte nicht eingetragen werden.", noun, formatAbsenceDateDE(ds))
 			}
 			created = append(created, a.ID)
 		}
@@ -648,7 +688,7 @@ func (h *ChangeRequestHandler) apply(ctx context.Context, c *model.ChangeRequest
 			logAudit(h.Audit, ctx, audit.Entry{
 				Action: audit.ActionCreate, EntityType: audit.EntityAbsence, EntityID: auditID(id),
 				TargetUserID: auditTarget(c.UserID),
-				Summary:      audit.JSONSummary(map[string]any{"absence_date": dates[i], "absence_type": model.AbsenceVacation, "change_request_id": c.ID}),
+				Summary:      audit.JSONSummary(map[string]any{"absence_date": dates[i], "absence_type": absType, "change_request_id": c.ID}),
 			})
 		}
 	default:

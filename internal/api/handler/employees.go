@@ -610,6 +610,8 @@ func absenceTypeLabelDE(t model.AbsenceType) string {
 	switch t {
 	case model.AbsenceSick:
 		return "Krankmeldung"
+	case model.AbsenceChildSick:
+		return "Kind krank"
 	case model.AbsenceVacation:
 		return "Urlaub"
 	case model.AbsenceOther:
@@ -661,6 +663,12 @@ var germanWeekdayName = map[time.Weekday]string{
 }
 
 func validateVacationAbsenceDate(ctx context.Context, holidays store.HolidayStore, closures store.ClosureDayStore, fixedNonWork []int, dateStr string) error {
+	return validateWorkdayAbsenceDate(ctx, holidays, closures, fixedNonWork, dateStr, "Urlaub")
+}
+
+// validateWorkdayAbsenceDate lässt nur Arbeitstage der Person zu (kein Wochenende, fester freier Tag,
+// Feiertag oder Schließtag). noun nennt die Abwesenheit in der Meldung („kein <noun> gebucht“).
+func validateWorkdayAbsenceDate(ctx context.Context, holidays store.HolidayStore, closures store.ClosureDayStore, fixedNonWork []int, dateStr, noun string) error {
 	t, err := time.ParseInLocation("2006-01-02", dateStr, time.Local)
 	if err != nil {
 		return errors.New("Ungültiges Datum: Bitte ein gültiges Kalenderdatum im Format JJJJ-MM-TT angeben.")
@@ -669,13 +677,13 @@ func validateVacationAbsenceDate(ctx context.Context, holidays store.HolidayStor
 		wd := t.Weekday()
 		if wd == time.Saturday || wd == time.Sunday {
 			return fmt.Errorf(
-				"Am %s, %s, kann kein Urlaub gebucht werden — das ist ein Wochenende.",
-				germanWeekdayName[wd], t.Format("02.01.2006"),
+				"Am %s, %s, kann kein %s gebucht werden — das ist ein Wochenende.",
+				germanWeekdayName[wd], t.Format("02.01.2006"), noun,
 			)
 		}
 		return fmt.Errorf(
-			"Am %s, %s, kann kein Urlaub gebucht werden — das ist ein fester freier Wochentag (Dienstplan).",
-			germanWeekdayName[wd], t.Format("02.01.2006"),
+			"Am %s, %s, kann kein %s gebucht werden — das ist ein fester freier Wochentag (Dienstplan).",
+			germanWeekdayName[wd], t.Format("02.01.2006"), noun,
 		)
 	}
 	wd := t.Weekday()
@@ -685,8 +693,8 @@ func validateVacationAbsenceDate(ctx context.Context, holidays store.HolidayStor
 	}
 	if h != nil {
 		return fmt.Errorf(
-			"Am %s, %s, kann kein Urlaub gebucht werden — „%s“ ist ein gesetzlicher Feiertag.",
-			germanWeekdayName[wd], t.Format("02.01.2006"), h.Name,
+			"Am %s, %s, kann kein %s gebucht werden — „%s“ ist ein gesetzlicher Feiertag.",
+			germanWeekdayName[wd], t.Format("02.01.2006"), noun, h.Name,
 		)
 	}
 	if closures != nil {
@@ -696,8 +704,8 @@ func validateVacationAbsenceDate(ctx context.Context, holidays store.HolidayStor
 		}
 		if clo != nil && clo.ID != 0 {
 			return fmt.Errorf(
-				"Am %s, %s, kann kein Urlaub gebucht werden — „%s“ ist ein Schließtag.",
-				germanWeekdayName[wd], t.Format("02.01.2006"), clo.Name,
+				"Am %s, %s, kann kein %s gebucht werden — „%s“ ist ein Schließtag.",
+				germanWeekdayName[wd], t.Format("02.01.2006"), noun, clo.Name,
 			)
 		}
 	}
@@ -761,6 +769,12 @@ func (h *EmployeeHandler) CreateAbsence(w http.ResponseWriter, r *http.Request) 
 	fixed := fixednonwork.WeekdaysForUserDate(r.Context(), h.FixedNonWorkWeekdays, uid, body.AbsenceDate)
 	if body.AbsenceType == model.AbsenceVacation {
 		if err := validateVacationAbsenceDate(r.Context(), h.Holidays, h.ClosureDays, fixed, body.AbsenceDate); err != nil {
+			response.Error(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	if body.AbsenceType == model.AbsenceChildSick {
+		if err := validateWorkdayAbsenceDate(r.Context(), h.Holidays, h.ClosureDays, fixed, body.AbsenceDate, "Kinderkrankentag"); err != nil {
 			response.Error(w, http.StatusBadRequest, err.Error())
 			return
 		}

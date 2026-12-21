@@ -33,13 +33,14 @@ const emit = defineEmits<{
 
 const toast = useToast()
 const saving = ref(false)
-const addType = ref<'sick' | 'vacation' | 'other' | 'compensation_day'>('sick')
+const addType = ref<'sick' | 'child_sick' | 'vacation' | 'other' | 'compensation_day'>('sick')
 const addHalf = ref(false)
 const fnwRows = ref<FixedNonWorkWeekdays[]>([])
 const openCompensationDayClaims = ref<CompensationDayClaim[]>([])
 
 const typeOptions = [
   { label: 'Krank', value: 'sick' as const },
+  { label: 'Kind krank', value: 'child_sick' as const },
   { label: 'Urlaub', value: 'vacation' as const },
   { label: 'Ausgleichstag', value: 'compensation_day' as const },
   { label: 'Sonstiges', value: 'other' as const },
@@ -200,7 +201,9 @@ async function submitAdd() {
   const absenceLabel =
     addType.value === 'sick'
       ? 'Krankmeldung'
-      : addType.value === 'vacation'
+      : addType.value === 'child_sick'
+        ? 'Kinderkrankentag'
+        : addType.value === 'vacation'
         ? 'Urlaub'
         : addType.value === 'compensation_day'
           ? 'Ausgleichstag'

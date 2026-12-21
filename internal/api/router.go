@@ -53,6 +53,7 @@ type Deps struct {
 	GroupCash             store.GroupCashStore
 	Kibiz                 store.KibizStore
 	Attendance            store.AttendanceStore
+	ChildSick             store.ChildSickStore
 	// OIDC: SSO-Anmeldung; nil = nicht aktiviert.
 	OIDC *oidcsvc.Service
 
@@ -142,6 +143,9 @@ func NewRouter(d Deps) http.Handler {
 			})
 		})
 
+		cks := &handler.ChildSickHandler{
+			ChildSick: d.ChildSick, Users: d.UserStore, Absences: d.Absences, Settings: d.Settings, Audit: d.Audit,
+		}
 		me := &handler.MeHandler{
 			Users: d.UserStore, WorkPeriods: d.WorkPeriods, WeeklyHours: d.WeeklyHours,
 			FixedNonWorkWeekdays: d.FixedNonWorkWeekdays,
@@ -160,6 +164,7 @@ func NewRouter(d Deps) http.Handler {
 			Requests: d.ChangeRequests, Users: d.UserStore, WorkPeriods: d.WorkPeriods, Corrections: d.Corrections,
 			Absences: d.Absences, CompensationDayClaims: d.CompensationDayClaims,
 			FixedNonWorkWeekdays: d.FixedNonWorkWeekdays, Holidays: d.Holidays, ClosureDays: d.ClosureDays,
+			ChildSick: d.ChildSick, Settings: d.Settings,
 			Audit: d.Audit,
 		}
 		// Anwesenheitsliste der Kinder: auch für Gruppenaccounts (Zugriff je Gruppe prüft der Handler).
@@ -196,6 +201,7 @@ func NewRouter(d Deps) http.Handler {
 			r.Get("/me/requests", rq.ListMine)
 			r.Post("/me/requests", rq.CreateMine)
 			r.Post("/me/requests/{id}/withdraw", rq.WithdrawMine)
+			r.Get("/me/child-sick", cks.Mine)
 			r.Get("/closure-days", ch.List)
 
 			// Gruppenkassen: Lesen für Kassenwarte der Gruppe und Leitung, Schreiben nur für Kassenwarte
@@ -295,6 +301,11 @@ func NewRouter(d Deps) http.Handler {
 			r.Post("/employees/{id}/absences", eh.CreateAbsence)
 			r.Get("/employees/{id}/absences", eh.ListAbsences)
 			r.Delete("/employees/{id}/absences/{absenceId}", eh.DeleteAbsence)
+			r.Get("/employees/{id}/child-sick", cks.Employee)
+			r.Put("/employees/{id}/child-sick-profile", cks.PutProfile)
+			r.Delete("/employees/{id}/child-sick-profile/{year}", cks.DeleteProfile)
+			r.Get("/child-sick/rules", cks.GetRules)
+			r.Put("/child-sick/rules", cks.PutRules)
 			r.Get("/employees/{id}/compensation-day-claims", eh.ListCompensationDayClaims)
 			r.Post("/employees/{id}/compensation-day-claims/{claimId}/waive", eh.WaiveCompensationDayClaim)
 			r.Put("/employees/{id}/weekly-hours", eh.PutWeeklyHours)

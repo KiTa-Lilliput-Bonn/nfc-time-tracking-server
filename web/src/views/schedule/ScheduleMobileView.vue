@@ -1421,7 +1421,8 @@ const saveHint = computed(() => {
   font-weight: 600;
   background: #eef2ff;
 }
-.wk td.a-sick {
+.wk td.a-sick,
+.wk td.a-child_sick {
   color: #b91c1c;
   font-weight: 600;
   background: #fef2f2;
@@ -1613,7 +1614,8 @@ const saveHint = computed(() => {
   background: #eef2ff;
   color: #4338ca;
 }
-.abs.a-sick {
+.abs.a-sick,
+.abs.a-child_sick {
   background: #fef2f2;
   color: #b91c1c;
 }

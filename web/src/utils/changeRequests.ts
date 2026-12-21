@@ -5,6 +5,7 @@ export const requestKindLabel: Record<ChangeRequest['kind'], string> = {
   time_correction: 'Zeitkorrektur',
   time_entry: 'Zeit nachtragen',
   vacation: 'Urlaub',
+  child_sick: 'Kind krank',
 }
 
 export const requestStatusLabel: Record<ChangeRequestStatus, string> = {
@@ -36,7 +37,8 @@ export function requestSummary(r: ChangeRequest): string {
       return `${formatGermanDate(r.work_date ?? '')}: ${span(r.original_in, r.original_out)} → ${span(r.punch_in, r.punch_out)}`
     case 'time_entry':
       return `${formatGermanDate(r.work_date ?? '')}: ${span(r.punch_in, r.punch_out)} nachtragen`
-    case 'vacation': {
+    case 'vacation':
+    case 'child_sick': {
       const range =
         r.date_from === r.date_to
           ? formatGermanDate(r.date_from ?? '')
