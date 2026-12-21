@@ -10,7 +10,8 @@ permissions:
 
 jobs:
   playwright:
-    runs-on: ubuntu-latest
+    # Playwright unterstützt ubuntu-latest (26.04) noch nicht: Browser-Installation schlägt fehl.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
 
