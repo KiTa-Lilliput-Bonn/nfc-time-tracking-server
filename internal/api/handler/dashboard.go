@@ -33,6 +33,9 @@ type DashboardHandler struct {
 	VacationEnt store.VacationEntitlementStore
 	Schedules   store.ScheduleStore
 	ShiftAlertDismissals store.ShiftAlertDismissalStore
+	// Attendance und Groups: optional, für „Heute im Haus“ (Kinder je Gruppe, eingestempelte Personen).
+	Attendance store.AttendanceStore
+	Groups     store.GroupStore
 	Audit       *audit.Logger
 }
 
