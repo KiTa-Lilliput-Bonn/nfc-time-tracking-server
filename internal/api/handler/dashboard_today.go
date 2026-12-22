@@ -16,6 +16,12 @@ type todayPerson struct {
 	GroupID     *int   `json:"group_id"`
 }
 
+type todayPresent struct {
+	todayPerson
+	// Since: erstes Kommen heute (da seit).
+	Since *time.Time `json:"since"`
+}
+
 type todayAbsence struct {
 	todayPerson
 	AbsenceType model.AbsenceType `json:"absence_type"`
@@ -63,7 +69,7 @@ func (h *DashboardHandler) Today(w http.ResponseWriter, r *http.Request) {
 		return todayPerson{UserID: u.ID, DisplayName: u.DisplayName, GroupID: u.GroupID}
 	}
 
-	present := []todayPerson{}
+	present := []todayPresent{}
 	if h.Attendance != nil {
 		ids, err := h.Attendance.ListPresentStaff(ctx, today)
 		if err != nil {
@@ -71,9 +77,25 @@ func (h *DashboardHandler) Today(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		for _, id := range ids {
-			if u, ok := byID[id]; ok {
-				present = append(present, person(u))
+			u, ok := byID[id]
+			if !ok {
+				continue
 			}
+			p := todayPresent{todayPerson: person(u)}
+			if h.WorkPeriods != nil {
+				if wps, err := h.WorkPeriods.ListByUserDateRange(ctx, id, today, today); err == nil {
+					for _, wp := range wps {
+						if wp.IsBreak {
+							continue
+						}
+						t := wp.PunchIn
+						if p.Since == nil || t.Before(*p.Since) {
+							p.Since = &t
+						}
+					}
+				}
+			}
+			present = append(present, p)
 		}
 	}
 

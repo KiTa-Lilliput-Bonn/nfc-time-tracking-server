@@ -156,7 +156,7 @@ function onRowClick(e: { data: ShiftAlertItem }) {
 <template>
   <div class="shift-alerts">
     <p class="back">
-      <RouterLink to="/dashboard">← Dashboard</RouterLink>
+      <RouterLink to="/dashboard">← Heute</RouterLink>
     </p>
     <h1 class="page-title">Auffällige Arbeitszeiten</h1>
     <p class="sub">

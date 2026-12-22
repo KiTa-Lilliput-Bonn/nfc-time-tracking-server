@@ -14,7 +14,6 @@ import { useToast } from 'primevue/usetoast'
 import {
   createEmployeeAbsence,
   deleteEmployeeAbsence,
-  deleteEmployeeSsoLink,
   fetchClosureDays,
   fetchEmployeeAbsences,
   fetchEmployeeBalance,
@@ -23,13 +22,13 @@ import {
   fetchEmployeeTimes,
   fetchEmployeeVacation,
   fetchFixedNonWorkWeekdays,
+  fetchKibizPlanningBasis,
   fetchScheduleBound,
   fetchWeeklyHours,
 } from '@/api/management'
 import { fetchEmployees } from '@/api/employees'
 import BalanceCard from '@/components/BalanceCard.vue'
 import VacationBalanceBar from '@/components/VacationBalanceBar.vue'
-import EmployeeChildSickCard from '@/components/EmployeeChildSickCard.vue'
 import TimeTable from '@/components/TimeTable.vue'
 import type {
   Absence,
@@ -55,7 +54,10 @@ import {
   toISODateLocal,
 } from '@/utils/dates'
 import { clearRouteQueryKeys, queryPositiveInt } from '@/utils/leitungDeepLink'
-import { canManageEmployeeByRole } from '@/utils/roles'
+import { canManageEmployeeByRole, roleLabel } from '@/utils/roles'
+import { QUALIFICATION_LABELS, effectiveQualification } from '@/utils/kibiz'
+import { fetchGroups } from '@/api/groups'
+import EmployeeSettings from '@/components/employees/EmployeeSettings.vue'
 import { enumerateWorkdayISO, vacationDisplayGapOnlySkippable } from '@/utils/workdays'
 import { useAuthStore } from '@/stores/auth'
 
@@ -72,29 +74,14 @@ const canManageEmployee = computed(() =>
 
 const employee = ref<Employee | null>(null)
 
-const unlinkingSso = ref(false)
-async function unlinkSso() {
-  if (!employee.value || unlinkingSso.value) return
-  unlinkingSso.value = true
-  try {
-    const u = await deleteEmployeeSsoLink(employee.value.id)
-    employee.value = { ...employee.value, sso_linked: u.sso_linked }
-    toast.add({
-      severity: 'success',
-      summary: 'SSO-Verknüpfung gelöst',
-      detail: 'Beim nächsten SSO-Login wird das Konto erneut über den Benutzernamen verknüpft.',
-      life: 10000,
-    })
-  } catch {
-    toast.add({ severity: 'error', summary: 'Lösen fehlgeschlagen', life: 10000 })
-  } finally {
-    unlinkingSso.value = false
-  }
-}
 const weeklyHoursList = ref<WeeklyHours[]>([])
 const fnwList = ref<FixedNonWorkWeekdays[]>([])
 const scheduleBoundList = ref<ScheduleBoundSetting[]>([])
-const tab = ref<'times' | 'balance' | 'absences' | 'corrections' | 'settings'>('times')
+const tab = ref<'times' | 'balance' | 'absences' | 'settings'>(
+  route.query.tab === 'settings' || route.query.tab === 'times' || route.query.tab === 'absences'
+    ? (route.query.tab as 'settings' | 'times' | 'absences')
+    : 'balance',
+)
 
 const from = ref<Date>(startOfISOWeek(new Date()))
 const to = ref<Date>(endOfISOWeek(new Date()))
@@ -121,13 +108,39 @@ const employeeVacation = ref<VacationBalance | null>(null)
 const vacLoading = ref(false)
 
 const tabs: { id: typeof tab.value; label: string }[] = [
+  { id: 'balance', label: 'Übersicht' },
   { id: 'times', label: 'Zeiten' },
-  { id: 'balance', label: 'Saldo' },
   { id: 'absences', label: 'Abwesenheiten' },
-  { id: 'corrections', label: 'Korrekturen' },
   { id: 'settings', label: 'Einstellungen' },
 ]
 
+const qualificationLabel = ref('')
+const groupLabel = ref('')
+async function loadHeadInfo() {
+  if (!employee.value) return
+  const [basis, grps] = await Promise.all([
+    fetchKibizPlanningBasis().catch(() => null),
+    fetchGroups().catch(() => []),
+  ])
+  const q = basis ? Object.fromEntries(basis.qualifications.map((x) => [x.user_id, x.qualification])) : {}
+  const eff = effectiveQualification(employee.value, q)
+  qualificationLabel.value = eff ? QUALIFICATION_LABELS[eff].replace(/ \(zählt nicht\)$/, '') : ''
+  const gid = employee.value.group_id
+  groupLabel.value = gid != null ? (grps.find((g) => g.id === gid)?.name ?? '') : ''
+}
+
+const headSub = computed(() =>
+  [qualificationLabel.value, groupLabel.value, employee.value ? roleLabel(employee.value.role) : '', employee.value && !employee.value.active ? 'inaktiv' : '']
+    .filter(Boolean)
+    .join(' · '),
+)
+
+async function onSettingsChanged() {
+  await resolveEmployee()
+  await loadHeadInfo()
+  await loadBalance()
+  await loadEmployeeVacation()
+}
 async function resolveEmployee() {
   const list = await fetchEmployees()
   employee.value = list.find((e) => e.id === employeeId.value) ?? null
@@ -211,6 +224,7 @@ function applyWeekFromQuery() {
 onMounted(async () => {
   applyWeekFromQuery()
   await resolveEmployee()
+  void loadHeadInfo()
   await loadTimesBlock()
   await loadBalance()
   await loadEmployeeVacation()
@@ -218,6 +232,7 @@ onMounted(async () => {
 
 watch(employeeId, async () => {
   await resolveEmployee()
+  void loadHeadInfo()
   await loadTimesBlock()
   await loadBalance()
   await loadEmployeeVacation()
@@ -435,25 +450,13 @@ async function submitVacationEdit() {
     <p v-if="!canManageEmployee" class="banner">
       Dieses Konto kann nur von einem Superadmin bearbeitet werden (Stammdaten, Zeiten, Dienstplan-Zuweisungen).
     </p>
+    <RouterLink to="/employees" class="back">‹ Mitarbeitende</RouterLink>
     <div class="head">
       <div>
         <h2 class="title">{{ employee.display_name }}</h2>
-        <p class="sub">{{ employee.username }} · {{ employee.role }}</p>
+        <p class="sub">{{ headSub }}</p>
       </div>
-      <RouterLink v-if="canManageEmployee" :to="`/employees/${employee.id}/edit`">
-        <Button label="Bearbeiten" icon="pi pi-pencil" outlined />
-      </RouterLink>
     </div>
-
-    <Card class="employee-vacation-card">
-      <template #title>Urlaub {{ employeeVacation?.year ?? new Date().getFullYear() }}</template>
-      <template #content>
-        <div v-if="vacLoading" class="muted">Laden…</div>
-        <VacationBalanceBar v-else :balance="employeeVacation" show-breakdown />
-      </template>
-    </Card>
-
-    <EmployeeChildSickCard :employee-id="employee.id" :can-edit="canManageEmployee" />
 
     <div class="tabs">
       <button
@@ -495,6 +498,13 @@ async function submitVacationEdit() {
     </div>
 
     <div v-show="tab === 'balance'" class="panel">
+      <Card class="employee-vacation-card">
+        <template #title>Urlaub {{ employeeVacation?.year ?? new Date().getFullYear() }}</template>
+        <template #content>
+          <div v-if="vacLoading" class="muted">Laden…</div>
+          <VacationBalanceBar v-else :balance="employeeVacation" show-breakdown />
+        </template>
+      </Card>
       <div class="toolbar">
         <label class="lbl">Monat</label>
         <InputNumber
@@ -583,7 +593,8 @@ async function submitVacationEdit() {
       </Dialog>
     </div>
 
-    <div v-show="tab === 'corrections'" class="panel">
+    <div v-show="tab === 'times' && corrections.length" class="panel">
+      <h3 class="panel-h">Korrekturen im Zeitraum</h3>
       <p class="hint">
         Korrekturen vornehmen im
         <RouterLink to="/corrections">Korrektur-Tool</RouterLink>
@@ -602,61 +613,8 @@ async function submitVacationEdit() {
       </DataTable>
     </div>
 
-    <div v-show="tab === 'settings'" class="panel">
-      <Card>
-        <template #title>Stammdaten</template>
-        <template #content>
-          <dl class="dl">
-            <dt>Anzeigename</dt>
-            <dd>{{ employee.display_name }}</dd>
-            <dt>Benutzername</dt>
-            <dd>{{ employee.username }}</dd>
-            <dt>Rolle</dt>
-            <dd>{{ employee.role }}</dd>
-            <dt>Aktiv</dt>
-            <dd>
-              <Tag :severity="employee.active ? 'success' : 'secondary'" :value="employee.active ? 'Ja' : 'Nein'" />
-            </dd>
-            <dt>Passwortwechsel nötig</dt>
-            <dd>{{ employee.must_change_password ? 'Ja' : 'Nein' }}</dd>
-            <dt>SSO</dt>
-            <dd data-testid="employee-sso-status">
-              <template v-if="employee.sso_linked">
-                <Tag severity="info" value="verknüpft" />
-                <Button
-                  v-if="canManageEmployee"
-                  label="Lösen"
-                  icon="pi pi-link"
-                  severity="secondary"
-                  text
-                  size="small"
-                  :loading="unlinkingSso"
-                  @click="unlinkSso"
-                />
-              </template>
-              <span v-else>nicht verknüpft</span>
-            </dd>
-          </dl>
-          <RouterLink v-if="canManageEmployee" :to="`/employees/${employee.id}/edit`">
-            <Button label="Stammdaten bearbeiten" icon="pi pi-pencil" class="mt" />
-          </RouterLink>
-        </template>
-      </Card>
-      <Card>
-        <template #title>Startsaldo (Import / Alt-System)</template>
-        <template #content>
-          <dl class="dl">
-            <dt>Stundensaldo (h)</dt>
-            <dd>
-              {{ (employee.opening_hours_balance ?? 0).toFixed(2) }} h
-            </dd>
-            <dt>Urlaub (Tage)</dt>
-            <dd>
-              {{ (employee.opening_vacation_days ?? 0).toFixed(1) }} Tg.
-            </dd>
-          </dl>
-        </template>
-      </Card>
+    <div v-if="tab === 'settings'" class="panel">
+      <EmployeeSettings :employee="employee" :can-manage="canManageEmployee" @changed="onSettingsChanged" />
     </div>
   </div>
 </template>
@@ -664,6 +622,18 @@ async function submitVacationEdit() {
 <style scoped>
 .page {
   max-width: 1000px;
+}
+.back {
+  display: inline-block;
+  margin-bottom: 0.5rem;
+  color: #047857;
+  font-weight: 600;
+  text-decoration: none;
+  font-size: 0.9rem;
+}
+.panel-h {
+  margin: 1.25rem 0 0.25rem;
+  font-size: 0.95rem;
 }
 .employee-vacation-card {
   max-width: 520px;

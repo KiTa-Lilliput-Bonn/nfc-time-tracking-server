@@ -568,3 +568,64 @@ export async function deleteChildPattern(groupId: number, validFrom: string): Pr
 export async function putChildDays(groupId: number, dates: string[], counts: ChildCount[] | null): Promise<void> {
   await api.put('/planning/child-days', counts ? { group_id: groupId, dates, counts } : { group_id: groupId, dates, reset: true })
 }
+
+export interface TodayPerson {
+  user_id: number
+  display_name: string
+  group_id: number | null
+}
+
+export interface TodayAbsence extends TodayPerson {
+  absence_type: Absence['absence_type']
+  half_day: boolean
+  /** Letzter zusammenhängender Tag dieser Abwesenheit (über Wochenenden hinweg). */
+  until: string
+}
+
+export interface TodayGroup {
+  id: number
+  name: string
+  children_total: number
+  children_present: number
+  children_reported: number
+}
+
+export interface TodayPresent extends TodayPerson {
+  /** Erstes Kommen heute. */
+  since: string | null
+}
+
+export interface DashboardToday {
+  date: string
+  present: TodayPresent[]
+  absent: TodayAbsence[]
+  groups: TodayGroup[]
+  attention: import('@/api/me').AttentionResult
+}
+
+/** Leitung: Wer ist heute da, wer fehlt, Kinder je Gruppe, offene Stempel im Team. */
+export async function fetchDashboardToday() {
+  const { data } = await api.get<DashboardToday>('/dashboard/today')
+  return {
+    ...data,
+    present: data.present ?? [],
+    absent: data.absent ?? [],
+    groups: data.groups ?? [],
+    attention: {
+      ...data.attention,
+      gaps: data.attention?.gaps ?? [],
+      open_punches: data.attention?.open_punches ?? [],
+    },
+  }
+}
+
+export interface TeamAbsence extends Absence {
+  display_name: string
+  group_id: number | null
+}
+
+/** Leitung: Abwesenheiten aller Mitarbeitenden im Zeitraum. */
+export async function fetchTeamAbsences(from: string, to: string) {
+  const { data } = await api.get<{ absences: TeamAbsence[] | null }>('/team-absences', { params: { from, to } })
+  return data.absences ?? []
+}
