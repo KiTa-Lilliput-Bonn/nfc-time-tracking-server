@@ -16,7 +16,7 @@ import { prepareReceiptFile } from '@/utils/receiptImage'
 
 const props = defineProps<{
   visible: boolean
-  groupId: number
+  boxId: number
   summary: CashSummary
   /** Neue Buchung dieser Art, oder bestehende Buchung bearbeiten. */
   kind: CashEntryKind
@@ -172,9 +172,9 @@ async function save() {
   let entryId = props.entry?.id
   try {
     if (entryId) {
-      await updateCashEntry(props.groupId, entryId, body)
+      await updateCashEntry(props.boxId, entryId, body)
     } else {
-      entryId = (await createCashEntry(props.groupId, body)).id
+      entryId = (await createCashEntry(props.boxId, body)).id
     }
   } catch (e) {
     toast.add({ severity: 'error', summary: 'Speichern nicht möglich', detail: getApiErrorMessage(e), life: 10000 })
@@ -182,10 +182,10 @@ async function save() {
     return
   }
   try {
-    for (const id of removedReceiptIds.value) await deleteCashReceipt(props.groupId, id)
+    for (const id of removedReceiptIds.value) await deleteCashReceipt(props.boxId, id)
     if (pendingFiles.value.length) {
       const prepared = await Promise.all(pendingFiles.value.map(prepareReceiptFile))
-      await uploadCashReceipts(props.groupId, entryId, prepared)
+      await uploadCashReceipts(props.boxId, entryId, prepared)
     }
     toast.add({ severity: 'success', summary: 'Gespeichert', life: 4000 })
   } catch (e) {

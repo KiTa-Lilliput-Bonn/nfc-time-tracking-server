@@ -94,13 +94,13 @@ const router = createRouter({
           path: 'cash-boxes',
           name: 'cash-boxes',
           component: () => import('@/views/cash/CashBoxListView.vue'),
-          meta: { title: 'Gruppenkassen' },
+          meta: { title: 'Kassen' },
         },
         {
-          path: 'cash-boxes/:groupId',
+          path: 'cash-boxes/:boxId',
           name: 'cash-box',
           component: () => import('@/views/cash/CashBoxView.vue'),
-          meta: { title: 'Gruppenkasse' },
+          meta: { title: 'Kasse' },
         },
         {
           path: 'my/password',

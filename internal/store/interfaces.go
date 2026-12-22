@@ -208,30 +208,40 @@ type ChangeRequestStore interface {
 
 // GroupCashStore verwaltet Gruppenkassen (Kassenwarte, Monatsanspruch, Buchungen, Belege).
 type GroupCashStore interface {
-	ListKeepers(ctx context.Context, groupID int) ([]int, error)
-	// ListKeeperGroups liefert die Gruppen-IDs, deren Kasse userID verwaltet.
-	ListKeeperGroups(ctx context.Context, userID int) ([]int, error)
-	IsKeeper(ctx context.Context, groupID, userID int) (bool, error)
-	SetKeepers(ctx context.Context, groupID int, userIDs []int) error
+	// ListBoxes liefert alle Kassen (auch ausgeblendete), sortiert nach Name.
+	ListBoxes(ctx context.Context) ([]model.CashBox, error)
+	// GetBox liefert die Kasse oder nil.
+	GetBox(ctx context.Context, id int) (*model.CashBox, error)
+	CreateBox(ctx context.Context, b *model.CashBox) error
+	UpdateBox(ctx context.Context, b *model.CashBox) error
+	// DeleteBox löscht eine Kasse ohne Buchungen samt Kassenwarten, Anspruch und Anfangsbestand.
+	// Hat sie Buchungen, kommt ErrCashBoxHasEntries.
+	DeleteBox(ctx context.Context, id int) error
+
+	ListKeepers(ctx context.Context, boxID int) ([]int, error)
+	// ListKeeperBoxes liefert die Kassen-IDs, die userID verwaltet.
+	ListKeeperBoxes(ctx context.Context, userID int) ([]int, error)
+	IsKeeper(ctx context.Context, boxID, userID int) (bool, error)
+	SetKeepers(ctx context.Context, boxID int, userIDs []int) error
 
 	// GetOpening liefert den Anfangsbestand oder nil, wenn keiner gesetzt ist.
-	GetOpening(ctx context.Context, groupID int) (*model.CashOpening, error)
+	GetOpening(ctx context.Context, boxID int) (*model.CashOpening, error)
 	SetOpening(ctx context.Context, o *model.CashOpening) error
-	DeleteOpening(ctx context.Context, groupID int) error
+	DeleteOpening(ctx context.Context, boxID int) error
 
-	ListAllowances(ctx context.Context, groupID int) ([]model.CashAllowance, error)
+	ListAllowances(ctx context.Context, boxID int) ([]model.CashAllowance, error)
 	// UpsertAllowance setzt den Anspruch ab a.ValidFrom (ersetzt eine Version im selben Monat).
 	UpsertAllowance(ctx context.Context, a *model.CashAllowance) error
-	DeleteAllowance(ctx context.Context, groupID, id int) (bool, error)
+	DeleteAllowance(ctx context.Context, boxID, id int) (bool, error)
 
-	ListEntries(ctx context.Context, groupID int) ([]model.CashEntry, error)
+	ListEntries(ctx context.Context, boxID int) ([]model.CashEntry, error)
 	GetEntry(ctx context.Context, id int) (*model.CashEntry, error)
 	CreateEntry(ctx context.Context, e *model.CashEntry) error
 	UpdateEntry(ctx context.Context, e *model.CashEntry) error
 	// DeleteEntry löscht die Buchung samt Belegen.
 	DeleteEntry(ctx context.Context, id int) error
 
-	ListReceipts(ctx context.Context, groupID int) ([]model.CashReceipt, error)
+	ListReceipts(ctx context.Context, boxID int) ([]model.CashReceipt, error)
 	GetReceipt(ctx context.Context, id int) (*model.CashReceipt, error)
 	ReceiptData(ctx context.Context, id int) ([]byte, error)
 	CreateReceipt(ctx context.Context, r *model.CashReceipt, data []byte) error

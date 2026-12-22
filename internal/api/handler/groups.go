@@ -58,8 +58,7 @@ func (h *GroupHandler) Create(w http.ResponseWriter, r *http.Request) {
 }
 
 type patchGroupBody struct {
-	Name       *string `json:"name"`
-	HasCashBox *bool   `json:"has_cash_box"`
+	Name *string `json:"name"`
 }
 
 func (h *GroupHandler) Patch(w http.ResponseWriter, r *http.Request) {
@@ -73,11 +72,11 @@ func (h *GroupHandler) Patch(w http.ResponseWriter, r *http.Request) {
 		response.Error(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	if body.Name == nil && body.HasCashBox == nil {
+	if body.Name == nil {
 		response.Error(w, http.StatusBadRequest, "name required")
 		return
 	}
-	if body.Name != nil && *body.Name == "" {
+	if *body.Name == "" {
 		response.Error(w, http.StatusBadRequest, "name must not be empty")
 		return
 	}
@@ -86,20 +85,14 @@ func (h *GroupHandler) Patch(w http.ResponseWriter, r *http.Request) {
 		response.Error(w, http.StatusNotFound, "not found")
 		return
 	}
-	if body.Name != nil {
-		g.Name = *body.Name
-	}
-	if body.HasCashBox != nil {
-		// Abschalten blendet die Kasse nur aus; Kassenwarte, Buchungen und Belege bleiben erhalten.
-		g.HasCashBox = *body.HasCashBox
-	}
+	g.Name = *body.Name
 	if err := h.Groups.Update(r.Context(), g); err != nil {
 		response.Error(w, http.StatusBadRequest, "update failed")
 		return
 	}
 	logAudit(h.Audit, r.Context(), audit.Entry{
 		Action: audit.ActionUpdate, EntityType: audit.EntityGroup, EntityID: auditID(g.ID),
-		Summary: audit.JSONSummary(map[string]any{"name": g.Name, "has_cash_box": g.HasCashBox}),
+		Summary: audit.JSONSummary(map[string]any{"name": g.Name}),
 	})
 	response.JSON(w, http.StatusOK, g)
 }
@@ -111,10 +104,6 @@ func (h *GroupHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.Groups.Delete(r.Context(), id); err != nil {
-		if errors.Is(err, store.ErrGroupHasCashEntries) {
-			response.Error(w, http.StatusConflict, "Die Gruppenkasse dieser Gruppe hat Buchungen; die Gruppe kann daher nicht gelöscht werden.")
-			return
-		}
 		if errors.Is(err, store.ErrGroupHasChildren) {
 			response.Error(w, http.StatusConflict, "Der Gruppe sind noch Kinder zugeordnet; die Gruppe kann daher nicht gelöscht werden.")
 			return

@@ -6,7 +6,7 @@ import Dialog from 'primevue/dialog'
 import { fetchCashReceipt } from '@/api/groupCash'
 import type { CashReceipt } from '@/types/api'
 
-const props = defineProps<{ groupId: number; receipt: CashReceipt | null }>()
+const props = defineProps<{ boxId: number; receipt: CashReceipt | null }>()
 const emit = defineEmits<{ (e: 'close'): void }>()
 
 const url = ref('')
@@ -28,7 +28,7 @@ watch(
     if (!r) return
     loading.value = true
     try {
-      const blob = await fetchCashReceipt(props.groupId, r.id)
+      const blob = await fetchCashReceipt(props.boxId, r.id)
       url.value = URL.createObjectURL(new Blob([blob], { type: r.content_type }))
     } catch {
       err.value = 'Beleg konnte nicht geladen werden.'

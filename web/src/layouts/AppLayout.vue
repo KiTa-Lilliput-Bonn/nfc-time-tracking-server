@@ -144,7 +144,7 @@ watch(
   { immediate: true },
 )
 
-/** Mitarbeitende sehen die Gruppenkasse nur, wenn sie Kassenwart sind; die Leitung immer (unter „Leitung“). */
+/** Mitarbeitende sehen die Kassen nur, wenn sie Kassenwart sind; die Leitung immer (unter „Leitung“). */
 const isCashKeeper = ref(false)
 watch(
   [isLeitung, () => auth.user?.id],
@@ -250,7 +250,7 @@ watch(
           to="/cash-boxes"
           data-testid="nav-cash-boxes"
         >
-          Gruppenkasse
+          Kasse
         </RouterLink>
         <RouterLink
           v-if="auth.via !== 'sso'"
@@ -283,7 +283,7 @@ watch(
             Kinder verwalten
           </RouterLink>
           <RouterLink class="nav-item" active-class="" :class="{ 'nav-item--active': isActiveNav('/cash-boxes') }" to="/cash-boxes">
-            Gruppenkassen
+            Kassen
           </RouterLink>
           <RouterLink class="nav-item" active-class="" :class="{ 'nav-item--active': isActiveNav('/schedule') }" to="/schedule">
             Dienstplan-Editor

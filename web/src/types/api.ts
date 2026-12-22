@@ -192,8 +192,6 @@ export interface UserGroup {
   name: string
   /** Reihenfolge für Listen und Dienstplan (0 = oben). */
   sort_order: number
-  /** Gruppe führt eine Gruppenkasse (von der Leitung unter „Gruppen“ eingestellt). */
-  has_cash_box: boolean
   created_at: string
   updated_at: string
 }
@@ -564,7 +562,7 @@ export interface CashPerson {
 
 export interface CashAllowance {
   id: number
-  group_id: number
+  box_id: number
   /** YYYY-MM */
   valid_from: string
   amount_cents: number
@@ -582,7 +580,7 @@ export interface CashReceipt {
 
 export interface CashEntry {
   id: number
-  group_id: number
+  box_id: number
   kind: CashEntryKind
   source: CashIncomeSource
   /** YYYY-MM, nur bei Monatsbetrag */
@@ -627,19 +625,31 @@ export interface CashSummary {
   months: CashMonthRow[] | null
 }
 
-export interface CashBoxListItem {
-  group_id: number
-  group_name: string
+/** Eine Kasse: eigener Name, optional einer Gruppe zugeordnet (z. B. Vorschulkasse ohne eigene Gruppe). */
+export interface CashBoxInfo {
+  id: number
+  name: string
+  group_id: number | null
+  group_name?: string
+  /** false = von der Leitung ausgeblendet (Daten bleiben erhalten). */
+  active: boolean
   keepers: CashPerson[]
   can_edit: boolean
-  summary: CashSummary
 }
 
-export interface CashBoxDetail {
-  group_id: number
-  group_name: string
-  keepers: CashPerson[]
-  can_edit: boolean
+export interface CashBoxListItem extends CashBoxInfo {
+  /** Fehlt bei ausgeblendeten Kassen. */
+  summary?: CashSummary
+}
+
+export interface CashBox {
+  id: number
+  name: string
+  group_id: number | null
+  active: boolean
+}
+
+export interface CashBoxDetail extends CashBoxInfo {
   can_manage_keepers: boolean
   allowances: CashAllowance[]
   summary: CashSummary
