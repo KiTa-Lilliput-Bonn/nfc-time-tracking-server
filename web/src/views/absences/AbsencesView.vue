@@ -254,6 +254,7 @@ const viewRows = computed<ViewRow[]>(() => {
 
 const typeOptions = [
   { label: 'Krank', value: 'sick' as const },
+  { label: 'Kind krank', value: 'child_sick' as const },
   { label: 'Urlaub', value: 'vacation' as const },
   { label: 'Ausgleichstag', value: 'compensation_day' as const },
   { label: 'Sonstiges', value: 'other' as const },
@@ -342,7 +343,7 @@ const showAdd = ref(false)
 const addEmpId = ref<number | null>(null)
 const addDateFrom = ref<Date>(new Date())
 const addDateTo = ref<Date>(new Date())
-const addType = ref<'sick' | 'vacation' | 'other' | 'compensation_day'>('vacation')
+const addType = ref<'sick' | 'child_sick' | 'vacation' | 'other' | 'compensation_day'>('vacation')
 const addHalf = ref(false)
 const saving = ref(false)
 const openCompensationDayClaims = ref<CompensationDayClaim[]>([])
@@ -507,7 +508,9 @@ async function submitAdd() {
 
   let datesToBook: string[] = []
 
-  if (addType.value === 'vacation') {
+  if (addType.value === 'vacation' || addType.value === 'child_sick') {
+    const isChild = addType.value === 'child_sick'
+    const noun = isChild ? 'Kinderkrankentag' : 'Urlaub'
     let holidaySet: Set<string>
     try {
       holidaySet = await holidayDateSetForRange(df, dt, fetchHolidays)
@@ -525,7 +528,7 @@ async function submitAdd() {
     if (datesToBook.length === 0) {
       toast.add({
         severity: 'error',
-        summary: 'Urlaub nicht möglich',
+        summary: `${noun} nicht möglich`,
         detail:
           'Im gewählten Zeitraum gibt es keinen Werktag ohne Feiertag/Schließtag/fix frei — nur Wochenenden und/oder übersprungene Tage.',
         life: 10000,
@@ -536,8 +539,8 @@ async function submitAdd() {
     if (addHalf.value && datesToBook.length !== 1) {
       toast.add({
         severity: 'error',
-        summary: 'Urlaub nicht möglich',
-        detail: 'Halbtags-Urlaub ist nur an einem einzelnen Arbeitstag möglich.',
+        summary: `${noun} nicht möglich`,
+        detail: `Ein halber ${noun} ist nur an einem einzelnen Arbeitstag möglich.`,
         life: 10000,
       })
       return
@@ -548,18 +551,24 @@ async function submitAdd() {
       for (const iso of datesToBook) {
         await createEmployeeAbsence(addEmpId.value, {
           absence_date: iso,
-          absence_type: 'vacation',
+          absence_type: addType.value,
           half_day: addHalf.value,
         })
         ok++
       }
-      const summary = ok === 1 ? 'Urlaub eingetragen' : `${ok} Urlaubstage eingetragen`
+      const summary = isChild
+        ? ok === 1
+          ? 'Kinderkrankentag eingetragen'
+          : `${ok} Kinderkrankentage eingetragen`
+        : ok === 1
+          ? 'Urlaub eingetragen'
+          : `${ok} Urlaubstage eingetragen`
       toast.add({ severity: 'success', summary, life: 10000 })
       if (skipped > 0) {
         toast.add({
           severity: 'info',
           summary: 'Hinweis',
-          detail: `${skipped} Kalendertag(e) waren Wochenende, Feiertag, Schließtag oder fix frei und wurden nicht als Urlaub gebucht.`,
+          detail: `${skipped} Kalendertag(e) waren Wochenende, Feiertag, Schließtag oder fix frei und wurden nicht als ${noun} gebucht.`,
           life: 10000,
         })
       }
@@ -568,12 +577,12 @@ async function submitAdd() {
     } catch (e) {
       toast.add({
         severity: 'error',
-        summary: 'Urlaub nicht möglich',
+        summary: `${noun} nicht möglich`,
         detail:
           friendlyAbsenceCreateError({
             apiMessage: getApiErrorMessage(e),
             isoDate: datesToBook[0] ?? toISODateLocal(df),
-            absenceLabel: 'Urlaub',
+            absenceLabel: noun,
           }) ??
           'Die Abwesenheit konnte nicht gespeichert werden. Bitte Eingabe prüfen und erneut versuchen.',
         life: 10000,
@@ -758,6 +767,7 @@ async function removeRow(row: ViewRow) {
 
 function typeLabel(t: string) {
   if (t === 'sick') return 'Krank'
+  if (t === 'child_sick') return 'Kind krank'
   if (t === 'vacation') return 'Urlaub'
   if (t === 'compensation_day') return 'Ausgleichstag'
   return 'Sonstiges'
@@ -950,8 +960,8 @@ function typeLabel(t: string) {
             class="w"
             :min-date="addDateFrom"
           />
-          <p v-if="addType === 'vacation'" class="hint">
-            Wochenenden und gesetzliche Feiertage im Zeitraum werden beim Urlaub automatisch übersprungen.
+          <p v-if="addType === 'vacation' || addType === 'child_sick'" class="hint">
+            Wochenenden, Feiertage, Schließtage und feste freie Tage im Zeitraum werden automatisch übersprungen.
           </p>
         </template>
         <label>Art</label>

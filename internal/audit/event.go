@@ -44,21 +44,22 @@ const (
 	EntityChildNotice          = "child_notice"
 	EntityGroupAccount         = "group_account"
 	EntityChildRetention       = "child_retention"
+	EntityChildSick            = "child_sick"
 )
 
 // Event is a persisted audit log row.
 type Event struct {
-	ID            int64     `json:"id"`
-	CreatedAt     time.Time `json:"created_at"`
-	ActorUserID   *int      `json:"actor_user_id,omitempty"`
-	ActorRole     string    `json:"actor_role"`
-	Action        string    `json:"action"`
-	EntityType    string    `json:"entity_type"`
-	EntityID      string    `json:"entity_id"`
-	TargetUserID  *int      `json:"target_user_id,omitempty"`
-	Summary       string    `json:"summary"`
-	PrevHash      []byte    `json:"prev_hash"`
-	EventHash     []byte    `json:"event_hash"`
+	ID           int64     `json:"id"`
+	CreatedAt    time.Time `json:"created_at"`
+	ActorUserID  *int      `json:"actor_user_id,omitempty"`
+	ActorRole    string    `json:"actor_role"`
+	Action       string    `json:"action"`
+	EntityType   string    `json:"entity_type"`
+	EntityID     string    `json:"entity_id"`
+	TargetUserID *int      `json:"target_user_id,omitempty"`
+	Summary      string    `json:"summary"`
+	PrevHash     []byte    `json:"prev_hash"`
+	EventHash    []byte    `json:"event_hash"`
 }
 
 // Entry is input for appending one audit event.
@@ -93,15 +94,15 @@ type VerifyResult struct {
 
 // Anchor records the chain tip before a retention purge.
 type Anchor struct {
-	ID              int64     `json:"id"`
-	AnchoredAt      time.Time `json:"anchored_at"`
-	LastDeletedID   int64     `json:"last_deleted_id"`
-	LastEventHash   []byte    `json:"last_event_hash"`
+	ID            int64     `json:"id"`
+	AnchoredAt    time.Time `json:"anchored_at"`
+	LastDeletedID int64     `json:"last_deleted_id"`
+	LastEventHash []byte    `json:"last_event_hash"`
 }
 
 // Tip is the latest chain head for external backup comparison.
 type Tip struct {
-	LastID     int64  `json:"last_id"`
-	EventHash  []byte `json:"event_hash"`
-	WrittenAt  time.Time `json:"written_at"`
+	LastID    int64     `json:"last_id"`
+	EventHash []byte    `json:"event_hash"`
+	WrittenAt time.Time `json:"written_at"`
 }

@@ -154,7 +154,7 @@ func isBlockingAbsence(abs *model.Absence) bool {
 		return false
 	}
 	switch abs.AbsenceType {
-	case model.AbsenceVacation, model.AbsenceSick, model.AbsenceOther, model.AbsenceCompensationDay:
+	case model.AbsenceVacation, model.AbsenceSick, model.AbsenceChildSick, model.AbsenceOther, model.AbsenceCompensationDay:
 		return true
 	default:
 		return false

@@ -9,6 +9,9 @@ const (
 	AbsenceVacation        AbsenceType = "vacation"
 	AbsenceOther           AbsenceType = "other"
 	AbsenceCompensationDay AbsenceType = "compensation_day"
+	// AbsenceChildSick: Kinderkrankentag (§ 45 SGB V). Zählt fürs Stundenkonto wie „Krank“ und gegen den
+	// gesetzlichen Anspruch (siehe childsick).
+	AbsenceChildSick AbsenceType = "child_sick"
 )
 
 type Absence struct {

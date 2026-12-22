@@ -19,7 +19,7 @@ func DailyTarget(day time.Time, daily float64, fixedNonWork []int, hol *model.Ho
 	}
 	if abs != nil {
 		switch abs.AbsenceType {
-		case model.AbsenceSick, model.AbsenceVacation, model.AbsenceOther, model.AbsenceCompensationDay:
+		case model.AbsenceSick, model.AbsenceChildSick, model.AbsenceVacation, model.AbsenceOther, model.AbsenceCompensationDay:
 			if abs.HalfDay {
 				return daily / 2
 			}
@@ -29,7 +29,7 @@ func DailyTarget(day time.Time, daily float64, fixedNonWork []int, hol *model.Ho
 	return daily
 }
 
-// AbsenceCreditHours returns hours credited as "worked" for a holiday, closure day or absence (vacation/sick/other).
+// AbsenceCreditHours returns hours credited as "worked" for a holiday, closure day or absence (vacation/sick/child sick/other).
 // Holidays and closure days credit the full daily target, so they balance the target like vacation does
 // (also when a closure day carries the automatically booked vacation). This allows days where someone is
 // absent AND still works to count both.
@@ -44,7 +44,7 @@ func AbsenceCreditHours(day time.Time, daily float64, fixedNonWork []int, hol *m
 		return 0
 	}
 	switch abs.AbsenceType {
-	case model.AbsenceSick, model.AbsenceVacation, model.AbsenceOther:
+	case model.AbsenceSick, model.AbsenceChildSick, model.AbsenceVacation, model.AbsenceOther:
 		if abs.HalfDay {
 			return daily / 2
 		}

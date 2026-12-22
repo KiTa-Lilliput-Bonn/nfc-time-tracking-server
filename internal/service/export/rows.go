@@ -126,6 +126,8 @@ func BuildDayRows(ctx context.Context, d Data, userID int, from, to string) ([]D
 			switch abs.AbsenceType {
 			case model.AbsenceSick:
 				notes = "Krank"
+			case model.AbsenceChildSick:
+				notes = "Kind krank"
 			case model.AbsenceVacation:
 				notes = "Urlaub"
 			case model.AbsenceCompensationDay:
