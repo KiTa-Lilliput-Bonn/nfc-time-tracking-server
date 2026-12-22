@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -26,9 +27,10 @@ import (
 	"nfc-time-tracking-server/internal/store"
 )
 
-// GroupCashHandler serves the group cash boxes (Gruppenkassen). Every group has one box.
-// Kassenwarte of a group may book entries, receipts and the monthly allowance; Leitung and
-// superadmin read all boxes and assign the Kassenwarte.
+// GroupCashHandler serves the cash boxes (Kassen). A box has its own name and Kassenwarte and may be
+// linked to a group (Gruppenkasse) or stand alone (e.g. Vorschulkasse). Kassenwarte may book entries,
+// receipts and the monthly allowance; Leitung and superadmin create boxes, read all of them and assign
+// the Kassenwarte.
 type GroupCashHandler struct {
 	Cash   store.GroupCashStore
 	Groups store.GroupStore
@@ -58,37 +60,50 @@ func isLeitungRole(role string) bool {
 }
 
 type cashAccess struct {
-	group   *model.Group
+	box     *model.CashBox
 	canEdit bool
 }
 
-// access resolves the box of URL param {groupId} and the caller's rights. It writes the error response
-// and returns nil when the caller may not read the box.
-func (h *GroupCashHandler) access(w http.ResponseWriter, r *http.Request) *cashAccess {
-	groupID, err := strconv.Atoi(chi.URLParam(r, "groupId"))
+// boxFromURL loads the box of URL param {boxId}; it writes the error response and returns nil when missing.
+func (h *GroupCashHandler) boxFromURL(w http.ResponseWriter, r *http.Request) *model.CashBox {
+	boxID, err := strconv.Atoi(chi.URLParam(r, "boxId"))
 	if err != nil {
-		response.Error(w, http.StatusBadRequest, "invalid group id")
+		response.Error(w, http.StatusBadRequest, "invalid box id")
 		return nil
 	}
-	g, err := h.Groups.GetByID(r.Context(), groupID)
-	if err != nil || g == nil {
-		response.Error(w, http.StatusNotFound, "Gruppe nicht gefunden")
+	b, err := h.Cash.GetBox(r.Context(), boxID)
+	if err != nil {
+		response.Error(w, http.StatusInternalServerError, "query failed")
 		return nil
 	}
-	if !g.HasCashBox {
-		response.Error(w, http.StatusNotFound, "Für diese Gruppe ist keine Gruppenkasse eingerichtet")
+	if b == nil {
+		response.Error(w, http.StatusNotFound, "Kasse nicht gefunden")
 		return nil
 	}
-	keeper, err := h.Cash.IsKeeper(r.Context(), groupID, middleware.UserID(r))
+	return b
+}
+
+// access resolves the box of URL param {boxId} and the caller's rights. It writes the error response
+// and returns nil when the caller may not read the box. Hidden boxes behave as missing.
+func (h *GroupCashHandler) access(w http.ResponseWriter, r *http.Request) *cashAccess {
+	b := h.boxFromURL(w, r)
+	if b == nil {
+		return nil
+	}
+	if !b.Active {
+		response.Error(w, http.StatusNotFound, "Diese Kasse ist ausgeblendet")
+		return nil
+	}
+	keeper, err := h.Cash.IsKeeper(r.Context(), b.ID, middleware.UserID(r))
 	if err != nil {
 		response.Error(w, http.StatusInternalServerError, "query failed")
 		return nil
 	}
 	if !keeper && !isLeitungRole(middleware.Role(r)) {
-		response.Error(w, http.StatusForbidden, "Kein Zugriff auf diese Gruppenkasse")
+		response.Error(w, http.StatusForbidden, "Kein Zugriff auf diese Kasse")
 		return nil
 	}
-	return &cashAccess{group: g, canEdit: keeper}
+	return &cashAccess{box: b, canEdit: keeper}
 }
 
 func (h *GroupCashHandler) editAccess(w http.ResponseWriter, r *http.Request) *cashAccess {
@@ -97,7 +112,7 @@ func (h *GroupCashHandler) editAccess(w http.ResponseWriter, r *http.Request) *c
 		return nil
 	}
 	if !a.canEdit {
-		response.Error(w, http.StatusForbidden, "Nur Kassenwarte dieser Gruppe dürfen buchen")
+		response.Error(w, http.StatusForbidden, "Nur Kassenwarte dieser Kasse dürfen buchen")
 		return nil
 	}
 	return a
@@ -164,19 +179,52 @@ func (h *GroupCashHandler) summary(r *http.Request, groupID int) (groupcash.Summ
 	return groupcash.Compute(b.opening, b.allowances, b.entries, groupcash.MonthOf(h.now())), b, nil
 }
 
-type cashBoxListItem struct {
-	GroupID   int               `json:"group_id"`
-	GroupName string            `json:"group_name"`
-	Keepers   []cashPerson      `json:"keepers"`
-	CanEdit   bool              `json:"can_edit"`
-	Summary   groupcash.Summary `json:"summary"`
+// cashBoxInfo describes a box for lists and the detail view.
+type cashBoxInfo struct {
+	ID        int          `json:"id"`
+	Name      string       `json:"name"`
+	GroupID   *int         `json:"group_id"`
+	GroupName string       `json:"group_name,omitempty"`
+	Active    bool         `json:"active"`
+	Keepers   []cashPerson `json:"keepers"`
+	CanEdit   bool         `json:"can_edit"`
 }
 
-// List returns the boxes the caller may see: all for Leitung/superadmin, otherwise the boxes they keep.
+type cashBoxListItem struct {
+	cashBoxInfo
+	// Summary fehlt bei ausgeblendeten Kassen.
+	Summary *groupcash.Summary `json:"summary,omitempty"`
+}
+
+func (h *GroupCashHandler) groupName(r *http.Request, id *int) (string, error) {
+	if id == nil {
+		return "", nil
+	}
+	g, err := h.Groups.GetByID(r.Context(), *id)
+	if err != nil || g == nil {
+		return "", nil
+	}
+	return g.Name, nil
+}
+
+func (h *GroupCashHandler) boxInfo(r *http.Request, b *model.CashBox, names map[int]string, canEdit bool) (cashBoxInfo, error) {
+	ks, err := h.keepers(r, b.ID, names)
+	if err != nil {
+		return cashBoxInfo{}, err
+	}
+	gn, err := h.groupName(r, b.GroupID)
+	if err != nil {
+		return cashBoxInfo{}, err
+	}
+	return cashBoxInfo{ID: b.ID, Name: b.Name, GroupID: b.GroupID, GroupName: gn, Active: b.Active, Keepers: ks, CanEdit: canEdit}, nil
+}
+
+// List returns the boxes the caller may see: for Leitung/superadmin all boxes (hidden ones included,
+// marked inactive, without figures), otherwise the active boxes they keep.
 func (h *GroupCashHandler) List(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	uid := middleware.UserID(r)
-	kept, err := h.Cash.ListKeeperGroups(ctx, uid)
+	kept, err := h.Cash.ListKeeperBoxes(ctx, uid)
 	if err != nil {
 		response.Error(w, http.StatusInternalServerError, "query failed")
 		return
@@ -185,7 +233,7 @@ func (h *GroupCashHandler) List(w http.ResponseWriter, r *http.Request) {
 	for _, id := range kept {
 		keeperOf[id] = true
 	}
-	groups, err := h.Groups.List(ctx)
+	boxes, err := h.Cash.ListBoxes(ctx)
 	if err != nil {
 		response.Error(w, http.StatusInternalServerError, "query failed")
 		return
@@ -197,24 +245,144 @@ func (h *GroupCashHandler) List(w http.ResponseWriter, r *http.Request) {
 	}
 	lead := isLeitungRole(middleware.Role(r))
 	out := []cashBoxListItem{}
-	for _, g := range groups {
-		if !g.HasCashBox || (!lead && !keeperOf[g.ID]) {
+	for i := range boxes {
+		b := &boxes[i]
+		if !lead && (!b.Active || !keeperOf[b.ID]) {
 			continue
 		}
-		ks, err := h.keepers(r, g.ID, names)
+		info, err := h.boxInfo(r, b, names, keeperOf[b.ID] && b.Active)
 		if err != nil {
 			response.Error(w, http.StatusInternalServerError, "query failed")
 			return
 		}
-		sum, _, err := h.summary(r, g.ID)
-		if err != nil {
-			response.Error(w, http.StatusInternalServerError, "query failed")
-			return
+		item := cashBoxListItem{cashBoxInfo: info}
+		if b.Active {
+			sum, _, err := h.summary(r, b.ID)
+			if err != nil {
+				response.Error(w, http.StatusInternalServerError, "query failed")
+				return
+			}
+			sum.Months = nil
+			item.Summary = &sum
 		}
-		sum.Months = nil
-		out = append(out, cashBoxListItem{GroupID: g.ID, GroupName: g.Name, Keepers: ks, CanEdit: keeperOf[g.ID], Summary: sum})
+		out = append(out, item)
 	}
 	response.JSON(w, http.StatusOK, map[string]any{"cash_boxes": out})
+}
+
+// cashBoxBody: nur gesetzte Felder werden geändert. group_id 0 löst die Zuordnung zu einer Gruppe.
+type cashBoxBody struct {
+	Name    *string `json:"name"`
+	GroupID *int    `json:"group_id"`
+	Active  *bool   `json:"active"`
+}
+
+func (h *GroupCashHandler) applyBoxBody(w http.ResponseWriter, r *http.Request, b *model.CashBox, body cashBoxBody) bool {
+	if body.Name != nil {
+		name := strings.TrimSpace(*body.Name)
+		if name == "" || utf8.RuneCountInString(name) > 100 {
+			response.Error(w, http.StatusBadRequest, "Bitte einen Namen (höchstens 100 Zeichen) angeben")
+			return false
+		}
+		b.Name = name
+	}
+	if body.GroupID != nil {
+		if *body.GroupID == 0 {
+			b.GroupID = nil
+		} else {
+			g, err := h.Groups.GetByID(r.Context(), *body.GroupID)
+			if err != nil || g == nil {
+				response.Error(w, http.StatusBadRequest, "Gruppe nicht gefunden")
+				return false
+			}
+			id := g.ID
+			b.GroupID = &id
+		}
+	}
+	if body.Active != nil {
+		b.Active = *body.Active
+	}
+	return true
+}
+
+func (h *GroupCashHandler) saveBoxError(w http.ResponseWriter, err error) {
+	if strings.Contains(err.Error(), "UNIQUE") {
+		response.Error(w, http.StatusConflict, "Es gibt schon eine Kasse mit diesem Namen")
+		return
+	}
+	response.Error(w, http.StatusInternalServerError, "save failed")
+}
+
+// CreateBox legt eine Kasse an (Leitung/superadmin).
+func (h *GroupCashHandler) CreateBox(w http.ResponseWriter, r *http.Request) {
+	var body cashBoxBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		response.Error(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if body.Name == nil {
+		response.Error(w, http.StatusBadRequest, "Bitte einen Namen angeben")
+		return
+	}
+	b := &model.CashBox{Active: true}
+	if !h.applyBoxBody(w, r, b, body) {
+		return
+	}
+	if err := h.Cash.CreateBox(r.Context(), b); err != nil {
+		h.saveBoxError(w, err)
+		return
+	}
+	logAudit(h.Audit, r.Context(), audit.Entry{
+		Action: audit.ActionCreate, EntityType: audit.EntityCashBox, EntityID: auditID(b.ID),
+		Summary: audit.JSONSummary(map[string]any{"name": b.Name, "group_id": b.GroupID}),
+	})
+	response.JSON(w, http.StatusCreated, b)
+}
+
+// PatchBox ändert Name, Gruppe oder Sichtbarkeit einer Kasse (Leitung/superadmin). Ausblenden löscht nichts.
+func (h *GroupCashHandler) PatchBox(w http.ResponseWriter, r *http.Request) {
+	b := h.boxFromURL(w, r)
+	if b == nil {
+		return
+	}
+	var body cashBoxBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		response.Error(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if !h.applyBoxBody(w, r, b, body) {
+		return
+	}
+	if err := h.Cash.UpdateBox(r.Context(), b); err != nil {
+		h.saveBoxError(w, err)
+		return
+	}
+	logAudit(h.Audit, r.Context(), audit.Entry{
+		Action: audit.ActionUpdate, EntityType: audit.EntityCashBox, EntityID: auditID(b.ID),
+		Summary: audit.JSONSummary(map[string]any{"name": b.Name, "group_id": b.GroupID, "active": b.Active}),
+	})
+	response.JSON(w, http.StatusOK, b)
+}
+
+// DeleteBox löscht eine Kasse ohne Buchungen (Leitung/superadmin).
+func (h *GroupCashHandler) DeleteBox(w http.ResponseWriter, r *http.Request) {
+	b := h.boxFromURL(w, r)
+	if b == nil {
+		return
+	}
+	if err := h.Cash.DeleteBox(r.Context(), b.ID); err != nil {
+		if errors.Is(err, store.ErrCashBoxHasEntries) {
+			response.Error(w, http.StatusConflict, "Die Kasse hat Buchungen und kann nicht gelöscht werden. Sie lässt sich stattdessen ausblenden.")
+			return
+		}
+		response.Error(w, http.StatusInternalServerError, "delete failed")
+		return
+	}
+	logAudit(h.Audit, r.Context(), audit.Entry{
+		Action: audit.ActionDelete, EntityType: audit.EntityCashBox, EntityID: auditID(b.ID),
+		Summary: audit.JSONSummary(map[string]any{"name": b.Name}),
+	})
+	w.WriteHeader(http.StatusNoContent)
 }
 
 type cashEntryResponse struct {
@@ -226,10 +394,7 @@ type cashEntryResponse struct {
 }
 
 type cashBoxDetail struct {
-	GroupID          int                   `json:"group_id"`
-	GroupName        string                `json:"group_name"`
-	Keepers          []cashPerson          `json:"keepers"`
-	CanEdit          bool                  `json:"can_edit"`
+	cashBoxInfo
 	CanManageKeepers bool                  `json:"can_manage_keepers"`
 	Allowances       []model.CashAllowance `json:"allowances"`
 	Summary          groupcash.Summary     `json:"summary"`
@@ -247,17 +412,17 @@ func (h *GroupCashHandler) Get(w http.ResponseWriter, r *http.Request) {
 		response.Error(w, http.StatusInternalServerError, "query failed")
 		return
 	}
-	ks, err := h.keepers(r, a.group.ID, names)
+	info, err := h.boxInfo(r, a.box, names, a.canEdit)
 	if err != nil {
 		response.Error(w, http.StatusInternalServerError, "query failed")
 		return
 	}
-	sum, b, err := h.summary(r, a.group.ID)
+	sum, b, err := h.summary(r, a.box.ID)
 	if err != nil {
 		response.Error(w, http.StatusInternalServerError, "query failed")
 		return
 	}
-	receipts, err := h.Cash.ListReceipts(r.Context(), a.group.ID)
+	receipts, err := h.Cash.ListReceipts(r.Context(), a.box.ID)
 	if err != nil {
 		response.Error(w, http.StatusInternalServerError, "query failed")
 		return
@@ -288,7 +453,7 @@ func (h *GroupCashHandler) Get(w http.ResponseWriter, r *http.Request) {
 		allowances = []model.CashAllowance{}
 	}
 	response.JSON(w, http.StatusOK, cashBoxDetail{
-		GroupID: a.group.ID, GroupName: a.group.Name, Keepers: ks, CanEdit: a.canEdit,
+		cashBoxInfo:      info,
 		CanManageKeepers: isLeitungRole(middleware.Role(r)),
 		Allowances:       allowances, Summary: sum, Entries: out,
 	})
@@ -327,16 +492,16 @@ func (h *GroupCashHandler) PutKeepers(w http.ResponseWriter, r *http.Request) {
 		}
 		ids = append(ids, id)
 	}
-	if err := h.Cash.SetKeepers(r.Context(), a.group.ID, ids); err != nil {
+	if err := h.Cash.SetKeepers(r.Context(), a.box.ID, ids); err != nil {
 		response.Error(w, http.StatusInternalServerError, "Speichern fehlgeschlagen")
 		return
 	}
 	logAudit(h.Audit, r.Context(), audit.Entry{
-		Action: audit.ActionUpdate, EntityType: audit.EntityCashKeepers, EntityID: auditID(a.group.ID),
-		Summary: audit.JSONSummary(map[string]any{"group_id": a.group.ID, "user_ids": ids}),
+		Action: audit.ActionUpdate, EntityType: audit.EntityCashKeepers, EntityID: auditID(a.box.ID),
+		Summary: audit.JSONSummary(map[string]any{"box_id": a.box.ID, "user_ids": ids}),
 	})
 	names, _ := h.userNames(r)
-	ks, _ := h.keepers(r, a.group.ID, names)
+	ks, _ := h.keepers(r, a.box.ID, names)
 	response.JSON(w, http.StatusOK, map[string]any{"keepers": ks})
 }
 
@@ -371,7 +536,7 @@ func (h *GroupCashHandler) PutOpening(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	date := d.Format("2006-01-02")
-	entries, err := h.Cash.ListEntries(r.Context(), a.group.ID)
+	entries, err := h.Cash.ListEntries(r.Context(), a.box.ID)
 	if err != nil {
 		response.Error(w, http.StatusInternalServerError, "query failed")
 		return
@@ -382,13 +547,13 @@ func (h *GroupCashHandler) PutOpening(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	uid := middleware.UserID(r)
-	o := &model.CashOpening{GroupID: a.group.ID, Date: date, CashCents: body.CashCents, SavingsCents: body.SavingsCents, UpdatedBy: &uid}
+	o := &model.CashOpening{BoxID: a.box.ID, Date: date, CashCents: body.CashCents, SavingsCents: body.SavingsCents, UpdatedBy: &uid}
 	if err := h.Cash.SetOpening(r.Context(), o); err != nil {
 		response.Error(w, http.StatusInternalServerError, "Speichern fehlgeschlagen")
 		return
 	}
 	logAudit(h.Audit, r.Context(), audit.Entry{
-		Action: audit.ActionUpdate, EntityType: audit.EntityCashOpening, EntityID: auditID(a.group.ID),
+		Action: audit.ActionUpdate, EntityType: audit.EntityCashOpening, EntityID: auditID(a.box.ID),
 		Summary: audit.JSONSummary(map[string]any{"date": o.Date, "cash_cents": o.CashCents, "savings_cents": o.SavingsCents}),
 	})
 	response.JSON(w, http.StatusOK, o)
@@ -399,12 +564,12 @@ func (h *GroupCashHandler) DeleteOpening(w http.ResponseWriter, r *http.Request)
 	if a == nil {
 		return
 	}
-	if err := h.Cash.DeleteOpening(r.Context(), a.group.ID); err != nil {
+	if err := h.Cash.DeleteOpening(r.Context(), a.box.ID); err != nil {
 		response.Error(w, http.StatusInternalServerError, "Löschen fehlgeschlagen")
 		return
 	}
 	logAudit(h.Audit, r.Context(), audit.Entry{
-		Action: audit.ActionDelete, EntityType: audit.EntityCashOpening, EntityID: auditID(a.group.ID),
+		Action: audit.ActionDelete, EntityType: audit.EntityCashOpening, EntityID: auditID(a.box.ID),
 	})
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -434,14 +599,14 @@ func (h *GroupCashHandler) PutAllowance(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	uid := middleware.UserID(r)
-	al := &model.CashAllowance{GroupID: a.group.ID, ValidFrom: body.ValidFrom, AmountCents: body.AmountCents, CreatedBy: &uid}
+	al := &model.CashAllowance{BoxID: a.box.ID, ValidFrom: body.ValidFrom, AmountCents: body.AmountCents, CreatedBy: &uid}
 	if err := h.Cash.UpsertAllowance(r.Context(), al); err != nil {
 		response.Error(w, http.StatusInternalServerError, "Speichern fehlgeschlagen")
 		return
 	}
 	logAudit(h.Audit, r.Context(), audit.Entry{
 		Action: audit.ActionUpdate, EntityType: audit.EntityCashAllowance, EntityID: auditID(al.ID),
-		Summary: audit.JSONSummary(map[string]any{"group_id": a.group.ID, "valid_from": al.ValidFrom, "amount_cents": al.AmountCents}),
+		Summary: audit.JSONSummary(map[string]any{"box_id": a.box.ID, "valid_from": al.ValidFrom, "amount_cents": al.AmountCents}),
 	})
 	response.JSON(w, http.StatusOK, al)
 }
@@ -456,7 +621,7 @@ func (h *GroupCashHandler) DeleteAllowance(w http.ResponseWriter, r *http.Reques
 		response.Error(w, http.StatusBadRequest, "invalid id")
 		return
 	}
-	ok, err := h.Cash.DeleteAllowance(r.Context(), a.group.ID, id)
+	ok, err := h.Cash.DeleteAllowance(r.Context(), a.box.ID, id)
 	if err != nil {
 		response.Error(w, http.StatusInternalServerError, "Löschen fehlgeschlagen")
 		return
@@ -467,7 +632,7 @@ func (h *GroupCashHandler) DeleteAllowance(w http.ResponseWriter, r *http.Reques
 	}
 	logAudit(h.Audit, r.Context(), audit.Entry{
 		Action: audit.ActionDelete, EntityType: audit.EntityCashAllowance, EntityID: auditID(id),
-		Summary: audit.JSONSummary(map[string]any{"group_id": a.group.ID}),
+		Summary: audit.JSONSummary(map[string]any{"box_id": a.box.ID}),
 	})
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -552,7 +717,7 @@ func (h *GroupCashHandler) checkAgainstBox(r *http.Request, groupID int, e model
 
 func cashEntryAudit(e *model.CashEntry) string {
 	return audit.JSONSummary(map[string]any{
-		"group_id": e.GroupID, "kind": e.Kind, "source": e.Source, "for_month": e.ForMonth,
+		"box_id": e.BoxID, "kind": e.Kind, "source": e.Source, "for_month": e.ForMonth,
 		"entry_date": e.EntryDate, "amount_cents": e.AmountCents, "description": e.Description,
 	})
 }
@@ -572,8 +737,8 @@ func (h *GroupCashHandler) CreateEntry(w http.ResponseWriter, r *http.Request) {
 		response.Error(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	e.GroupID = a.group.ID
-	if status, err := h.checkAgainstBox(r, a.group.ID, e, 0); err != nil {
+	e.BoxID = a.box.ID
+	if status, err := h.checkAgainstBox(r, a.box.ID, e, 0); err != nil {
 		response.Error(w, status, err.Error())
 		return
 	}
@@ -601,7 +766,7 @@ func (h *GroupCashHandler) entryOfBox(w http.ResponseWriter, r *http.Request, a 
 		response.Error(w, http.StatusInternalServerError, "query failed")
 		return nil
 	}
-	if e == nil || e.GroupID != a.group.ID {
+	if e == nil || e.BoxID != a.box.ID {
 		response.Error(w, http.StatusNotFound, "Buchung nicht gefunden")
 		return nil
 	}
@@ -627,8 +792,8 @@ func (h *GroupCashHandler) UpdateEntry(w http.ResponseWriter, r *http.Request) {
 		response.Error(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	e.ID, e.GroupID, e.CreatedBy, e.CreatedAt = old.ID, old.GroupID, old.CreatedBy, old.CreatedAt
-	if status, err := h.checkAgainstBox(r, a.group.ID, e, old.ID); err != nil {
+	e.ID, e.BoxID, e.CreatedBy, e.CreatedAt = old.ID, old.BoxID, old.CreatedBy, old.CreatedAt
+	if status, err := h.checkAgainstBox(r, a.box.ID, e, old.ID); err != nil {
 		response.Error(w, status, err.Error())
 		return
 	}
@@ -789,7 +954,7 @@ func (h *GroupCashHandler) receiptOfBox(w http.ResponseWriter, r *http.Request, 
 		return nil
 	}
 	if rc != nil {
-		if e, err := h.Cash.GetEntry(r.Context(), rc.EntryID); err == nil && e != nil && e.GroupID == a.group.ID {
+		if e, err := h.Cash.GetEntry(r.Context(), rc.EntryID); err == nil && e != nil && e.BoxID == a.box.ID {
 			return rc
 		}
 	}
@@ -861,18 +1026,18 @@ func (h *GroupCashHandler) Export(w http.ResponseWriter, r *http.Request) {
 		response.Error(w, http.StatusBadRequest, "format must be csv, pdf or zip")
 		return
 	}
-	sum, b, err := h.summary(r, a.group.ID)
+	sum, b, err := h.summary(r, a.box.ID)
 	if err != nil {
 		response.Error(w, http.StatusInternalServerError, "query failed")
 		return
 	}
-	receipts, err := h.Cash.ListReceipts(r.Context(), a.group.ID)
+	receipts, err := h.Cash.ListReceipts(r.Context(), a.box.ID)
 	if err != nil {
 		response.Error(w, http.StatusInternalServerError, "query failed")
 		return
 	}
-	l := groupcash.BuildLedger(a.group.Name, year, b.opening, b.entries, receipts, sum)
-	base := fmt.Sprintf("Kassenbuch_%s_%d", receiptFilename(a.group.Name), year)
+	l := groupcash.BuildLedger(a.box.Name, year, b.opening, b.entries, receipts, sum)
+	base := fmt.Sprintf("Kassenbuch_%s_%d", receiptFilename(a.box.Name), year)
 	disposition := func(ext string) string {
 		name := base + "." + ext
 		return fmt.Sprintf(`attachment; filename="kassenbuch-%d.%s"; filename*=UTF-8''%s`, year, ext, url.PathEscape(name))

@@ -204,24 +204,29 @@ func NewRouter(d Deps) http.Handler {
 			r.Get("/me/child-sick", cks.Mine)
 			r.Get("/closure-days", ch.List)
 
-			// Gruppenkassen: Lesen für Kassenwarte der Gruppe und Leitung, Schreiben nur für Kassenwarte
-			// (Prüfung im Handler). Kassenwarte zuweisen darf nur die Leitung.
+			// Kassen: Lesen für Kassenwarte der Kasse und Leitung, Schreiben nur für Kassenwarte
+			// (Prüfung im Handler). Kassen anlegen, ändern, löschen und Kassenwarte zuweisen darf nur die Leitung.
 			gc := &handler.GroupCashHandler{Cash: d.GroupCash, Groups: d.GroupStore, Users: d.UserStore, Audit: d.Audit}
 			r.Get("/cash-boxes", gc.List)
-			r.Get("/cash-boxes/{groupId}", gc.Get)
-			r.With(apimw.RequireRole(string(model.RoleLeitung), string(model.RoleSuperadmin))).
-				Put("/cash-boxes/{groupId}/keepers", gc.PutKeepers)
-			r.Get("/cash-boxes/{groupId}/export", gc.Export)
-			r.Put("/cash-boxes/{groupId}/opening", gc.PutOpening)
-			r.Delete("/cash-boxes/{groupId}/opening", gc.DeleteOpening)
-			r.Put("/cash-boxes/{groupId}/allowances", gc.PutAllowance)
-			r.Delete("/cash-boxes/{groupId}/allowances/{allowanceId}", gc.DeleteAllowance)
-			r.Post("/cash-boxes/{groupId}/entries", gc.CreateEntry)
-			r.Put("/cash-boxes/{groupId}/entries/{entryId}", gc.UpdateEntry)
-			r.Delete("/cash-boxes/{groupId}/entries/{entryId}", gc.DeleteEntry)
-			r.Post("/cash-boxes/{groupId}/entries/{entryId}/receipts", gc.UploadReceipts)
-			r.Get("/cash-boxes/{groupId}/receipts/{receiptId}", gc.GetReceipt)
-			r.Delete("/cash-boxes/{groupId}/receipts/{receiptId}", gc.DeleteReceipt)
+			r.Get("/cash-boxes/{boxId}", gc.Get)
+			r.Group(func(r chi.Router) {
+				r.Use(apimw.RequireRole(string(model.RoleLeitung), string(model.RoleSuperadmin)))
+				r.Post("/cash-boxes", gc.CreateBox)
+				r.Patch("/cash-boxes/{boxId}", gc.PatchBox)
+				r.Delete("/cash-boxes/{boxId}", gc.DeleteBox)
+				r.Put("/cash-boxes/{boxId}/keepers", gc.PutKeepers)
+			})
+			r.Get("/cash-boxes/{boxId}/export", gc.Export)
+			r.Put("/cash-boxes/{boxId}/opening", gc.PutOpening)
+			r.Delete("/cash-boxes/{boxId}/opening", gc.DeleteOpening)
+			r.Put("/cash-boxes/{boxId}/allowances", gc.PutAllowance)
+			r.Delete("/cash-boxes/{boxId}/allowances/{allowanceId}", gc.DeleteAllowance)
+			r.Post("/cash-boxes/{boxId}/entries", gc.CreateEntry)
+			r.Put("/cash-boxes/{boxId}/entries/{entryId}", gc.UpdateEntry)
+			r.Delete("/cash-boxes/{boxId}/entries/{entryId}", gc.DeleteEntry)
+			r.Post("/cash-boxes/{boxId}/entries/{entryId}/receipts", gc.UploadReceipts)
+			r.Get("/cash-boxes/{boxId}/receipts/{receiptId}", gc.GetReceipt)
+			r.Delete("/cash-boxes/{boxId}/receipts/{receiptId}", gc.DeleteReceipt)
 		})
 
 		leitung := []string{string(model.RoleLeitung), string(model.RoleSuperadmin)}

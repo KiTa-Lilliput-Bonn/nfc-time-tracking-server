@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import Button from 'primevue/button'
 import Card from 'primevue/card'
 import Dialog from 'primevue/dialog'
@@ -9,6 +9,7 @@ import Select from 'primevue/select'
 import Tag from 'primevue/tag'
 import { useToast } from 'primevue/usetoast'
 
+import CashBoxEditDialog from '@/components/cash/CashBoxEditDialog.vue'
 import CashEntryDialog from '@/components/cash/CashEntryDialog.vue'
 import CashSettingsDialog from '@/components/cash/CashSettingsDialog.vue'
 import ReceiptViewerDialog from '@/components/cash/ReceiptViewerDialog.vue'
@@ -20,9 +21,10 @@ import { formatGermanDate } from '@/utils/dates'
 import { formatEuro, monthLabel } from '@/utils/money'
 
 const route = useRoute()
+const router = useRouter()
 const toast = useToast()
 
-const groupId = computed(() => Number(route.params.groupId))
+const boxId = computed(() => Number(route.params.boxId))
 const box = ref<CashBoxDetail | null>(null)
 const loading = ref(true)
 const err = ref('')
@@ -30,15 +32,15 @@ const err = ref('')
 async function load() {
   err.value = ''
   try {
-    box.value = await fetchCashBox(groupId.value)
+    box.value = await fetchCashBox(boxId.value)
   } catch (e) {
-    err.value = getApiErrorMessage(e) ?? 'Gruppenkasse konnte nicht geladen werden.'
+    err.value = getApiErrorMessage(e) ?? 'Kasse konnte nicht geladen werden.'
   } finally {
     loading.value = false
   }
 }
 
-watch(groupId, () => {
+watch(boxId, () => {
   loading.value = true
   void load()
 }, { immediate: true })
@@ -102,7 +104,7 @@ async function removeEntry(e: CashEntry) {
   const extra = e.receipts.length ? ` Die ${e.receipts.length} Beleg(e) werden mitgelöscht.` : ''
   if (!confirm(`Buchung „${entryTitle(e)}“ über ${formatEuro(e.amount_cents)} löschen?${extra}`)) return
   try {
-    await deleteCashEntry(groupId.value, e.id)
+    await deleteCashEntry(boxId.value, e.id)
     await load()
   } catch (er) {
     toast.add({ severity: 'error', summary: 'Löschen fehlgeschlagen', detail: getApiErrorMessage(er), life: 10000 })
@@ -116,7 +118,7 @@ async function exportLedger(format: CashExportFormat) {
   if (!box.value) return
   exporting.value = format
   try {
-    await downloadCashExport(groupId.value, box.value.group_name, year.value, format)
+    await downloadCashExport(boxId.value, box.value.name, year.value, format)
   } catch {
     toast.add({ severity: 'error', summary: 'Export fehlgeschlagen', life: 10000 })
   } finally {
@@ -137,6 +139,24 @@ const showAllMonths = ref(false)
 const visibleMonths = computed(() => (showAllMonths.value ? months.value : months.value.slice(0, 6)))
 
 /* Kassenwarte (Leitung) */
+/* Kasse bearbeiten (Leitung): Name, Gruppe, ausblenden, löschen */
+const boxEditDialog = ref(false)
+
+async function onBoxSaved(saved: { active: boolean }) {
+  if (!saved.active) {
+    toast.add({ severity: 'success', summary: 'Kasse ausgeblendet', life: 10000 })
+    await router.push('/cash-boxes')
+    return
+  }
+  toast.add({ severity: 'success', summary: 'Gespeichert', life: 10000 })
+  await load()
+}
+
+async function onBoxDeleted() {
+  toast.add({ severity: 'success', summary: 'Kasse gelöscht', life: 10000 })
+  await router.push('/cash-boxes')
+}
+
 const keeperDialog = ref(false)
 const keeperIds = ref<number[]>([])
 const employees = ref<Employee[]>([])
@@ -164,7 +184,7 @@ async function openKeepers() {
 async function saveKeepers() {
   keeperSaving.value = true
   try {
-    await putCashKeepers(groupId.value, keeperIds.value)
+    await putCashKeepers(boxId.value, keeperIds.value)
     keeperDialog.value = false
     await load()
   } catch (e) {
@@ -181,9 +201,9 @@ async function saveKeepers() {
     <p v-else-if="err" class="err">{{ err }}</p>
     <template v-else-if="box">
       <div class="head">
-        <RouterLink to="/cash-boxes" class="back">← Alle Gruppenkassen</RouterLink>
+        <RouterLink to="/cash-boxes" class="back">← Alle Kassen</RouterLink>
         <div class="title-row">
-          <h2 class="name" data-testid="cash-box-name">{{ box.group_name }}</h2>
+          <h2 class="name" data-testid="cash-box-name">{{ box.name }}</h2>
           <Button
             icon="pi pi-cog"
             text
@@ -194,7 +214,22 @@ async function saveKeepers() {
             data-testid="cash-settings"
             @click="settingsDialog = true"
           />
+          <Button
+            v-if="box.can_manage_keepers"
+            icon="pi pi-pencil"
+            text
+            rounded
+            severity="secondary"
+            aria-label="Kasse bearbeiten"
+            title="Name, Gruppe, ausblenden oder löschen"
+            data-testid="cash-box-edit"
+            @click="boxEditDialog = true"
+          />
         </div>
+        <p class="muted small group-line" data-testid="cash-box-group-line">
+          <template v-if="box.group_name">Gruppe {{ box.group_name }}</template>
+          <template v-else>ohne Gruppe</template>
+        </p>
         <div class="meta">
           <div>
             <p class="muted small keepers">
@@ -386,13 +421,14 @@ async function saveKeepers() {
 
       <CashEntryDialog
         v-model:visible="entryDialog"
-        :group-id="box.group_id"
+        :box-id="box.id"
         :summary="box.summary"
         :kind="entryKind"
         :entry="editingEntry"
         @saved="load"
       />
-      <ReceiptViewerDialog :group-id="box.group_id" :receipt="viewing" @close="viewing = null" />
+      <CashBoxEditDialog v-model:visible="boxEditDialog" :box="box" @saved="onBoxSaved" @deleted="onBoxDeleted" />
+      <ReceiptViewerDialog :box-id="box.id" :receipt="viewing" @close="viewing = null" />
 
       <CashSettingsDialog v-model:visible="settingsDialog" :box="box" @saved="load" />
 
@@ -456,9 +492,13 @@ async function saveKeepers() {
   text-decoration: none;
 }
 .name {
+  flex: 1;
   margin: 0.25rem 0;
   font-size: 1.35rem;
   color: #0f172a;
+}
+.group-line {
+  margin: 0 0 0.25rem;
 }
 .inline-btn {
   padding: 0 0.25rem;

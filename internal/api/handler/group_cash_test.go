@@ -23,8 +23,9 @@ import (
 type cashFixture struct {
 	router  http.Handler
 	db      *sqlite.DB
-	group   *model.Group
-	other   *model.Group
+	mice    *model.Group // Gruppe, der f.group zugeordnet ist
+	group   *model.CashBox
+	other   *model.CashBox
 	keeper  *model.User
 	staff   *model.User
 	lead    *model.User
@@ -51,15 +52,20 @@ func newCashFixture(t *testing.T) *cashFixture {
 		}
 		f.usersBy[u.ID] = u
 	}
-	f.group = &model.Group{Name: "Mäuse", HasCashBox: true}
-	f.other = &model.Group{Name: "Bären", HasCashBox: true}
-	for _, g := range []*model.Group{f.group, f.other} {
-		if err := groups.Create(ctx, g); err != nil {
+	f.mice = &model.Group{Name: "Mäuse"}
+	if err := groups.Create(ctx, f.mice); err != nil {
+		t.Fatal(err)
+	}
+	cash := sqlite.NewGroupCashStore(db)
+	f.group = &model.CashBox{Name: "Mäuse", GroupID: &f.mice.ID, Active: true}
+	f.other = &model.CashBox{Name: "Vorschulkasse", Active: true}
+	for _, b := range []*model.CashBox{f.group, f.other} {
+		if err := cash.CreateBox(ctx, b); err != nil {
 			t.Fatal(err)
 		}
 	}
 	h := &GroupCashHandler{
-		Cash: sqlite.NewGroupCashStore(db), Groups: groups, Users: users,
+		Cash: cash, Groups: groups, Users: users,
 		Now: func() time.Time { return time.Date(2026, 4, 15, 10, 0, 0, 0, time.Local) },
 	}
 	r := chi.NewRouter()
@@ -72,17 +78,21 @@ func newCashFixture(t *testing.T) *cashFixture {
 		})
 	})
 	r.Get("/cash-boxes", h.List)
-	r.Get("/cash-boxes/{groupId}", h.Get)
-	r.With(apimw.RequireRole(string(model.RoleLeitung), string(model.RoleSuperadmin))).Put("/cash-boxes/{groupId}/keepers", h.PutKeepers)
-	r.Put("/cash-boxes/{groupId}/allowances", h.PutAllowance)
-	r.Put("/cash-boxes/{groupId}/opening", h.PutOpening)
-	r.Get("/cash-boxes/{groupId}/export", h.Export)
-	r.Post("/cash-boxes/{groupId}/entries", h.CreateEntry)
-	r.Put("/cash-boxes/{groupId}/entries/{entryId}", h.UpdateEntry)
-	r.Delete("/cash-boxes/{groupId}/entries/{entryId}", h.DeleteEntry)
-	r.Post("/cash-boxes/{groupId}/entries/{entryId}/receipts", h.UploadReceipts)
-	r.Get("/cash-boxes/{groupId}/receipts/{receiptId}", h.GetReceipt)
-	r.Delete("/cash-boxes/{groupId}/receipts/{receiptId}", h.DeleteReceipt)
+	r.Get("/cash-boxes/{boxId}", h.Get)
+	lead := apimw.RequireRole(string(model.RoleLeitung), string(model.RoleSuperadmin))
+	r.With(lead).Put("/cash-boxes/{boxId}/keepers", h.PutKeepers)
+	r.With(lead).Post("/cash-boxes", h.CreateBox)
+	r.With(lead).Patch("/cash-boxes/{boxId}", h.PatchBox)
+	r.With(lead).Delete("/cash-boxes/{boxId}", h.DeleteBox)
+	r.Put("/cash-boxes/{boxId}/allowances", h.PutAllowance)
+	r.Put("/cash-boxes/{boxId}/opening", h.PutOpening)
+	r.Get("/cash-boxes/{boxId}/export", h.Export)
+	r.Post("/cash-boxes/{boxId}/entries", h.CreateEntry)
+	r.Put("/cash-boxes/{boxId}/entries/{entryId}", h.UpdateEntry)
+	r.Delete("/cash-boxes/{boxId}/entries/{entryId}", h.DeleteEntry)
+	r.Post("/cash-boxes/{boxId}/entries/{entryId}/receipts", h.UploadReceipts)
+	r.Get("/cash-boxes/{boxId}/receipts/{receiptId}", h.GetReceipt)
+	r.Delete("/cash-boxes/{boxId}/receipts/{receiptId}", h.DeleteReceipt)
 	f.router = r
 	return f
 }
@@ -207,12 +217,16 @@ func TestGroupCash_AccessAndSavingsFlow(t *testing.T) {
 		t.Fatalf("staff list: %+v", list)
 	}
 
-	// Gruppe mit Buchungen kann nicht gelöscht werden.
-	if err := sqlite.NewGroupStore(f.db).Delete(context.Background(), f.group.ID); err == nil {
-		t.Fatal("group with cash entries must not be deletable")
+	// Gruppe löschen: die Kasse bleibt mit allen Buchungen, nur ohne Gruppe.
+	if err := sqlite.NewGroupStore(f.db).Delete(context.Background(), f.mice.ID); err != nil {
+		t.Fatalf("delete group: %v", err)
 	}
-	if err := sqlite.NewGroupStore(f.db).Delete(context.Background(), f.other.ID); err != nil {
-		t.Fatalf("group without entries: %v", err)
+	b, err := sqlite.NewGroupCashStore(f.db).GetBox(context.Background(), f.group.ID)
+	if err != nil || b == nil || b.GroupID != nil {
+		t.Fatalf("box after group delete: %+v %v", b, err)
+	}
+	if rr := f.do(t, f.keeper, http.MethodGet, box, nil); rr.Code != http.StatusOK {
+		t.Fatalf("box after group delete: %d", rr.Code)
 	}
 }
 
@@ -409,10 +423,8 @@ func TestGroupCash_ExpenseFromSavings(t *testing.T) {
 	}
 }
 
-func TestGroupCash_DisabledBoxIsHiddenAndKeepsData(t *testing.T) {
+func TestGroupCash_BoxManagement(t *testing.T) {
 	f := newCashFixture(t)
-	ctx := context.Background()
-	groups := sqlite.NewGroupStore(f.db)
 	box := f.box(f.group.ID)
 	if rr := f.do(t, f.lead, http.MethodPut, box+"/keepers", map[string]any{"user_ids": []int{f.keeper.ID}}); rr.Code != http.StatusOK {
 		t.Fatalf("assign keepers: %d", rr.Code)
@@ -423,53 +435,81 @@ func TestGroupCash_DisabledBoxIsHiddenAndKeepsData(t *testing.T) {
 		t.Fatalf("create entry: %d %s", rr.Code, rr.Body.String())
 	}
 
-	setBox := func(on bool) {
-		g, err := groups.GetByID(ctx, f.group.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		g.HasCashBox = on
-		if err := groups.Update(ctx, g); err != nil {
-			t.Fatal(err)
-		}
+	// Nur die Leitung legt Kassen an; Namen sind eindeutig, die Gruppe ist optional.
+	if rr := f.do(t, f.keeper, http.MethodPost, "/cash-boxes", map[string]any{"name": "Neu"}); rr.Code != http.StatusForbidden {
+		t.Fatalf("staff create: %d", rr.Code)
 	}
-	listed := func(actor *model.User) bool {
-		rr := f.do(t, actor, http.MethodGet, "/cash-boxes", nil)
-		var out struct {
-			CashBoxes []struct {
-				GroupID int `json:"group_id"`
-			} `json:"cash_boxes"`
-		}
-		_ = json.Unmarshal(rr.Body.Bytes(), &out)
-		for _, b := range out.CashBoxes {
-			if b.GroupID == f.group.ID {
-				return true
-			}
-		}
-		return false
+	if rr := f.do(t, f.lead, http.MethodPost, "/cash-boxes", map[string]any{"name": "vorschulkasse"}); rr.Code != http.StatusConflict {
+		t.Fatalf("duplicate name: %d", rr.Code)
+	}
+	if rr := f.do(t, f.lead, http.MethodPost, "/cash-boxes", map[string]any{"name": "Ausflug", "group_id": 999}); rr.Code != http.StatusBadRequest {
+		t.Fatalf("unknown group: %d", rr.Code)
+	}
+	rr := f.do(t, f.lead, http.MethodPost, "/cash-boxes", map[string]any{"name": " Ausflugskasse ", "group_id": f.mice.ID})
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rr.Code, rr.Body.String())
+	}
+	var created model.CashBox
+	_ = json.Unmarshal(rr.Body.Bytes(), &created)
+	if created.Name != "Ausflugskasse" || created.GroupID == nil || *created.GroupID != f.mice.ID || !created.Active {
+		t.Fatalf("created: %+v", created)
+	}
+	// Gruppe lösen und umbenennen.
+	rr = f.do(t, f.lead, http.MethodPatch, f.box(created.ID), map[string]any{"group_id": 0, "name": "Ausflüge"})
+	_ = json.Unmarshal(rr.Body.Bytes(), &created)
+	if rr.Code != http.StatusOK || created.GroupID != nil || created.Name != "Ausflüge" {
+		t.Fatalf("patch: %d %+v", rr.Code, created)
+	}
+	// Leere Kasse lässt sich löschen, eine mit Buchungen nicht.
+	if rr := f.do(t, f.lead, http.MethodDelete, f.box(created.ID), nil); rr.Code != http.StatusNoContent {
+		t.Fatalf("delete empty: %d", rr.Code)
+	}
+	if rr := f.do(t, f.lead, http.MethodDelete, box, nil); rr.Code != http.StatusConflict {
+		t.Fatalf("delete with entries: %d", rr.Code)
 	}
 
-	setBox(false)
-	if listed(f.lead) || listed(f.keeper) {
-		t.Fatal("disabled box must not be listed")
+	type listItem struct {
+		ID     int  `json:"id"`
+		Active bool `json:"active"`
 	}
-	for _, actor := range []*model.User{f.lead, f.keeper} {
-		if rr := f.do(t, actor, http.MethodGet, box, nil); rr.Code != http.StatusNotFound {
-			t.Fatalf("disabled box get: %d", rr.Code)
+	list := func(actor *model.User) map[int]listItem {
+		var out struct {
+			CashBoxes []listItem `json:"cash_boxes"`
 		}
+		_ = json.Unmarshal(f.do(t, actor, http.MethodGet, "/cash-boxes", nil).Body.Bytes(), &out)
+		m := map[int]listItem{}
+		for _, b := range out.CashBoxes {
+			m[b.ID] = b
+		}
+		return m
+	}
+
+	// Ausblenden: Kassenwart sieht die Kasse nicht mehr, Leitung sieht sie als ausgeblendet; Daten bleiben.
+	if rr := f.do(t, f.lead, http.MethodPatch, box, map[string]any{"active": false}); rr.Code != http.StatusOK {
+		t.Fatalf("hide: %d", rr.Code)
+	}
+	if _, ok := list(f.keeper)[f.group.ID]; ok {
+		t.Fatal("hidden box must not be listed for keepers")
+	}
+	if b, ok := list(f.lead)[f.group.ID]; !ok || b.Active {
+		t.Fatalf("lead must see hidden box as inactive: %+v", b)
+	}
+	if rr := f.do(t, f.keeper, http.MethodGet, box, nil); rr.Code != http.StatusNotFound {
+		t.Fatalf("hidden box get: %d", rr.Code)
 	}
 	if rr := f.do(t, f.keeper, http.MethodPost, box+"/entries", map[string]any{
 		"kind": "expense", "entry_date": "2026-04-02", "amount_cents": 100, "description": "x",
 	}); rr.Code != http.StatusNotFound {
-		t.Fatalf("booking on disabled box: %d", rr.Code)
+		t.Fatalf("booking on hidden box: %d", rr.Code)
 	}
-
-	setBox(true)
-	if !listed(f.keeper) {
-		t.Fatal("re-enabled box must be listed again")
+	if rr := f.do(t, f.lead, http.MethodPatch, box, map[string]any{"active": true}); rr.Code != http.StatusOK {
+		t.Fatalf("show: %d", rr.Code)
 	}
-	rr := f.do(t, f.keeper, http.MethodGet, box, nil)
-	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "Spende") {
+	if _, ok := list(f.keeper)[f.group.ID]; !ok {
+		t.Fatal("shown box must be listed again")
+	}
+	rr = f.do(t, f.keeper, http.MethodGet, box, nil)
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "Spende") || !strings.Contains(rr.Body.String(), `"group_name":"Mäuse"`) {
 		t.Fatalf("data must survive: %d %s", rr.Code, rr.Body.String())
 	}
 }

@@ -8,5 +8,5 @@ var (
 	ErrPairingSessionExpired  = errors.New("pairing session expired")
 )
 
-// ErrGroupHasCashEntries: Gruppe kann nicht gelöscht werden, weil ihre Kasse Buchungen hat.
-var ErrGroupHasCashEntries = errors.New("group has cash entries")
+// ErrCashBoxHasEntries: Kasse kann nicht gelöscht werden, weil sie Buchungen hat.
+var ErrCashBoxHasEntries = errors.New("cash box has entries")

@@ -36,20 +36,16 @@ const PDF = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n
 
 test('Kassenwart bucht Monatsbetrag, Ansparkonto und Ausgabe mit Beleg; Leitung liest nur', async ({ page, request }) => {
   const admin = await apiSession(request, E2E_ADMIN_USER, E2E_ADMIN_PASSWORD)
-  const groupName = uniqueLabel('Kasse Gruppe')
-  const grp = await request.post('/api/v1/groups', { headers: authHeaders(admin.token), data: { name: groupName } })
-  expect(grp.ok()).toBeTruthy()
-  const groupId = ((await grp.json()) as { id: number }).id
-
-  // Neue Gruppen haben keine Kasse, bis die Leitung sie unter „Gruppen“ einschaltet.
-  const off = await request.get(`/api/v1/cash-boxes/${groupId}`, { headers: authHeaders(admin.token) })
-  expect(off.status()).toBe(404)
-  await useSession(page, admin, '/groups')
-  const toggle = page.locator(`#cash-box-${groupId}`)
-  await expect(toggle).not.toBeChecked()
-  await toggle.click()
-  await expect(page.getByText('Gruppenkasse eingeschaltet')).toBeVisible()
-  await expect(toggle).toBeChecked()
+  // Leitung legt eine Kasse ohne eigene Gruppe an (z. B. Vorschulkasse).
+  const boxName = uniqueLabel('Vorschulkasse')
+  await useSession(page, admin, '/cash-boxes')
+  await page.getByTestId('cash-box-new').click()
+  await page.getByTestId('cash-box-name-input').fill(boxName)
+  await page.getByTestId('cash-box-save').click()
+  await expect(page).toHaveURL(/\/cash-boxes\/\d+$/)
+  await expect(page.getByTestId('cash-box-name')).toHaveText(boxName)
+  await expect(page.getByTestId('cash-box-group-line')).toHaveText('ohne Gruppe')
+  const boxId = Number(page.url().split('/').pop())
 
   const username = `e2e.cash.${Date.now()}`
   const emp = await request.post('/api/v1/employees', {
@@ -61,12 +57,12 @@ test('Kassenwart bucht Monatsbetrag, Ansparkonto und Ausgabe mit Beleg; Leitung 
   const keeper = await apiSession(request, username, empBody.temporary_password)
 
   // Ohne Zuweisung kein Zugriff.
-  const denied = await request.get(`/api/v1/cash-boxes/${groupId}`, { headers: authHeaders(keeper.token) })
+  const denied = await request.get(`/api/v1/cash-boxes/${boxId}`, { headers: authHeaders(keeper.token) })
   expect(denied.status()).toBe(403)
 
   // Leitung weist den Kassenwart zu.
-  await useSession(page, admin, `/cash-boxes/${groupId}`)
-  await expect(page.getByTestId('cash-box-name')).toHaveText(groupName)
+  await useSession(page, admin, `/cash-boxes/${boxId}`)
+  await expect(page.getByTestId('cash-box-name')).toHaveText(boxName)
   await expect(page.getByTestId('cash-new-expense')).toHaveCount(0)
   await page.getByTestId('cash-keepers-edit').click()
   await page.getByTestId('cash-keepers-select').click()
@@ -77,7 +73,7 @@ test('Kassenwart bucht Monatsbetrag, Ansparkonto und Ausgabe mit Beleg; Leitung 
 
   // Kassenwart: 100 € pro Monat seit zwei Monaten → 200 € im Ansparkonto.
   await useSession(page, keeper, '/cash-boxes')
-  await expect(page).toHaveURL(new RegExp(`/cash-boxes/${groupId}$`))
+  await expect(page).toHaveURL(new RegExp(`/cash-boxes/${boxId}$`))
   await expect(page.getByTestId('nav-cash-boxes')).toBeVisible()
   await page.getByTestId('cash-settings').click()
   await page.locator('#al-from').fill(monthsAgo(2))
@@ -130,18 +126,18 @@ test('Kassenwart bucht Monatsbetrag, Ansparkonto und Ausgabe mit Beleg; Leitung 
   await page.keyboard.press('Escape')
 
   // Leitung sieht alles, kann Belege öffnen, aber nicht buchen.
-  await useSession(page, admin, `/cash-boxes/${groupId}`)
+  await useSession(page, admin, `/cash-boxes/${boxId}`)
   await expect(page.getByTestId('cash-balance')).toHaveText(/49,50\s€/)
   await expect(page.getByTestId('cash-entry-delete')).toHaveCount(0)
   await page.getByTestId('cash-entry').first().click()
   await expect(page.locator('#ce-desc')).toHaveCount(0)
   const receipts = (await (
-    await request.get(`/api/v1/cash-boxes/${groupId}`, { headers: authHeaders(admin.token) })
+    await request.get(`/api/v1/cash-boxes/${boxId}`, { headers: authHeaders(admin.token) })
   ).json()) as { entries: { receipts: { id: number }[] }[] }
   const rid = receipts.entries[0].receipts[0].id
-  const file = await request.get(`/api/v1/cash-boxes/${groupId}/receipts/${rid}`, { headers: authHeaders(admin.token) })
+  const file = await request.get(`/api/v1/cash-boxes/${boxId}/receipts/${rid}`, { headers: authHeaders(admin.token) })
   expect(file.headers()['content-type']).toBe('application/pdf')
-  const write = await request.post(`/api/v1/cash-boxes/${groupId}/entries`, {
+  const write = await request.post(`/api/v1/cash-boxes/${boxId}/entries`, {
     headers: authHeaders(admin.token),
     data: { kind: 'expense', entry_date: new Date().toISOString().slice(0, 10), amount_cents: 100, description: 'x' },
   })
@@ -153,25 +149,27 @@ test('Anfangsbestand und Kassenbuch-Export', async ({ page, request }) => {
   const groupName = uniqueLabel('Kasse Export')
   const grp = await request.post('/api/v1/groups', { headers: authHeaders(admin.token), data: { name: groupName } })
   const groupId = ((await grp.json()) as { id: number }).id
-  const enable = await request.patch(`/api/v1/groups/${groupId}`, {
+  const created = await request.post('/api/v1/cash-boxes', {
     headers: authHeaders(admin.token),
-    data: { has_cash_box: true },
+    data: { name: groupName, group_id: groupId },
   })
-  expect(enable.ok()).toBeTruthy()
+  expect(created.status()).toBe(201)
+  const boxId = ((await created.json()) as { id: number }).id
   const username = `e2e.cashx.${Date.now()}`
   const emp = await request.post('/api/v1/employees', {
     headers: authHeaders(admin.token),
     data: { username, display_name: uniqueLabel('Kassenwartin'), role: 'user' },
   })
   const empBody = (await emp.json()) as { user: { id: number }; temporary_password: string }
-  await request.put(`/api/v1/cash-boxes/${groupId}/keepers`, {
+  await request.put(`/api/v1/cash-boxes/${boxId}/keepers`, {
     headers: authHeaders(admin.token),
     data: { user_ids: [empBody.user.id] },
   })
   const keeper = await apiSession(request, username, empBody.temporary_password)
 
   const today = new Date().toISOString().slice(0, 10)
-  await useSession(page, keeper, `/cash-boxes/${groupId}`)
+  await useSession(page, keeper, `/cash-boxes/${boxId}`)
+  await expect(page.getByTestId('cash-box-group-line')).toHaveText(`Gruppe ${groupName}`)
   await page.getByTestId('cash-settings').click()
   await page.locator('#op-date').fill(today)
   await page.locator('#op-cash').fill('42,50')
@@ -202,7 +200,7 @@ test('Anfangsbestand und Kassenbuch-Export', async ({ page, request }) => {
   expect(Buffer.concat(csv).toString('utf-8')).toContain('Anfangsbestand;;;;;42,50')
 
   // Leitung darf exportieren.
-  const pdf = await request.get(`/api/v1/cash-boxes/${groupId}/export`, {
+  const pdf = await request.get(`/api/v1/cash-boxes/${boxId}/export`, {
     headers: authHeaders(admin.token),
     params: { year: today.slice(0, 4), format: 'pdf' },
   })

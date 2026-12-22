@@ -51,7 +51,7 @@ async function saveOpening() {
   }
   openingSaving.value = true
   try {
-    await putCashOpening(props.box.group_id, { date: openingDate.value, cash_cents: cash, savings_cents: savings })
+    await putCashOpening(props.box.id, { date: openingDate.value, cash_cents: cash, savings_cents: savings })
     toast.add({ severity: 'success', summary: 'Anfangsbestand gespeichert', life: 3000 })
     emit('saved')
   } catch (e) {
@@ -64,7 +64,7 @@ async function saveOpening() {
 async function removeOpening() {
   if (!confirm('Anfangsbestand löschen? Kassenstand und Ansparkonto werden ohne ihn neu berechnet.')) return
   try {
-    await deleteCashOpening(props.box.group_id)
+    await deleteCashOpening(props.box.id)
     openingCash.value = ''
     openingSavings.value = ''
     emit('saved')
@@ -103,7 +103,7 @@ async function saveAllowance() {
   }
   allowanceSaving.value = true
   try {
-    await putCashAllowance(props.box.group_id, allowanceFrom.value, cents)
+    await putCashAllowance(props.box.id, allowanceFrom.value, cents)
     allowanceAmount.value = ''
     toast.add({ severity: 'success', summary: 'Monatsanspruch gespeichert', life: 3000 })
     emit('saved')
@@ -117,7 +117,7 @@ async function saveAllowance() {
 async function removeAllowance(id: number, from: string) {
   if (!confirm(`Anspruch ab ${monthLabel(from)} löschen? Das Ansparkonto wird neu berechnet.`)) return
   try {
-    await deleteCashAllowance(props.box.group_id, id)
+    await deleteCashAllowance(props.box.id, id)
     emit('saved')
   } catch (e) {
     toast.add({ severity: 'error', summary: 'Löschen fehlgeschlagen', detail: getApiErrorMessage(e), life: 10000 })

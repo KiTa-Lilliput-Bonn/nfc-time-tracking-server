@@ -33,6 +33,7 @@ const (
 	EntityAPIPairedClient      = "api_paired_client"
 	EntityLanStampsSync        = "lan_stamps_sync"
 	EntityChangeRequest        = "change_request"
+	EntityCashBox              = "cash_box"
 	EntityCashKeepers          = "cash_keepers"
 	EntityCashAllowance        = "cash_allowance"
 	EntityCashOpening          = "cash_opening"

@@ -27,7 +27,7 @@ const (
 // CashAllowance ist der monatliche Anspruch einer Gruppenkasse ab ValidFrom (YYYY-MM).
 type CashAllowance struct {
 	ID          int       `json:"id"`
-	GroupID     int       `json:"group_id"`
+	BoxID       int       `json:"box_id"`
 	ValidFrom   string    `json:"valid_from"`
 	AmountCents int64     `json:"amount_cents"`
 	CreatedBy   *int      `json:"created_by,omitempty"`
@@ -37,7 +37,7 @@ type CashAllowance struct {
 // CashEntry ist eine Buchung (Ausgabe oder Einnahme) einer Gruppenkasse. Beträge sind positiv in Cent.
 type CashEntry struct {
 	ID          int              `json:"id"`
-	GroupID     int              `json:"group_id"`
+	BoxID       int              `json:"box_id"`
 	Kind        CashEntryKind    `json:"kind"`
 	Source      CashIncomeSource `json:"source"`
 	ForMonth    string           `json:"for_month"`
@@ -80,10 +80,21 @@ type CashReceipt struct {
 // CashOpening ist der Anfangsbestand einer Gruppenkasse zum Stichtag Date (YYYY-MM-DD):
 // Bargeld in der Kasse und Guthaben im Ansparkonto, die vor der Erfassung in der App bestanden.
 type CashOpening struct {
-	GroupID      int       `json:"group_id"`
+	BoxID        int       `json:"box_id"`
 	Date         string    `json:"date"`
 	CashCents    int64     `json:"cash_cents"`
 	SavingsCents int64     `json:"savings_cents"`
 	UpdatedBy    *int      `json:"updated_by,omitempty"`
 	UpdatedAt    time.Time `json:"updated_at"`
+}
+
+// CashBox ist eine Kasse mit eigenem Namen und eigenen Kassenwarten. Sie kann einer Gruppe zugeordnet sein
+// (Gruppenkasse) oder für sich stehen (z. B. Vorschulkasse). Active = false blendet sie aus; Daten bleiben.
+type CashBox struct {
+	ID        int       `json:"id"`
+	Name      string    `json:"name"`
+	GroupID   *int      `json:"group_id"`
+	Active    bool      `json:"active"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
