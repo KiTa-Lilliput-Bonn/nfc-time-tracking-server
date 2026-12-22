@@ -64,6 +64,7 @@ const stampsByDate = computed(() => {
 const absenceLabels: Record<string, string> = {
   vacation: 'Urlaub',
   sick: 'Krank',
+  child_sick: 'Kind krank',
   compensation_day: 'Ausgleichstag',
   other: 'Abwesend',
 }

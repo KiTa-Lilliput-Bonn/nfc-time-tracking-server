@@ -2,7 +2,10 @@
 import { computed, onMounted, ref } from 'vue'
 import Card from 'primevue/card'
 
+import ChildSickSummary from '@/components/ChildSickSummary.vue'
 import VacationBalanceBar from '@/components/VacationBalanceBar.vue'
+
+import { fetchMyChildSick } from '@/api/childSick'
 
 import {
   fetchClosureDaysForMe,
@@ -10,7 +13,7 @@ import {
   fetchMeProfile,
   fetchMeVacation,
 } from '@/api/me'
-import type { Absence, ClosureDay, VacationBalance } from '@/types/api'
+import type { Absence, ChildSickBalance, ClosureDay, VacationBalance } from '@/types/api'
 import { formatGermanDate, toISODateLocal } from '@/utils/dates'
 
 function normalizeISODate(s: string): string {
@@ -26,6 +29,9 @@ interface OverviewRow {
 }
 
 const balance = ref<VacationBalance | null>(null)
+const childSick = ref<ChildSickBalance | null>(null)
+/** Karte nur zeigen, wenn Angaben hinterlegt oder schon Tage eingetragen sind. */
+const showChildSick = computed(() => !!childSick.value && (childSick.value.profile_year > 0 || childSick.value.taken > 0))
 const vacationAbsences = ref<Absence[]>([])
 const closuresInYear = ref<ClosureDay[]>([])
 const fixedWeekdays = ref<Set<number>>(new Set())
@@ -168,6 +174,11 @@ onMounted(async () => {
   } finally {
     loading.value = false
   }
+  try {
+    childSick.value = await fetchMyChildSick(year)
+  } catch {
+    childSick.value = null
+  }
 })
 </script>
 
@@ -176,7 +187,12 @@ onMounted(async () => {
     <p v-if="err" class="err">{{ err }}</p>
     <div v-if="loading" class="muted">Laden…</div>
     <template v-else>
-      <RouterLink to="/my/requests?type=vacation" class="request-link">Urlaub beantragen</RouterLink>
+      <div class="links">
+        <RouterLink to="/my/requests?type=vacation" class="request-link">Urlaub beantragen</RouterLink>
+        <RouterLink to="/my/requests?type=child_sick" class="request-link" data-testid="child-sick-link">
+          Kind krank melden
+        </RouterLink>
+      </div>
       <Card v-if="balance">
         <template #title>Urlaub {{ balance.year }}</template>
         <template #content>
@@ -184,6 +200,12 @@ onMounted(async () => {
           <p class="hint">
             Der Übertrag ist der Rest aus den Vorjahren. „Geplant“ sind alle eingetragenen Urlaubstage nach heute.
           </p>
+        </template>
+      </Card>
+      <Card v-if="showChildSick && childSick" data-testid="child-sick-card">
+        <template #title>Kinderkrankentage {{ childSick.year }}</template>
+        <template #content>
+          <ChildSickSummary :balance="childSick" show-dates />
         </template>
       </Card>
       <Card>
@@ -223,6 +245,11 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.25rem;
+}
 .request-link {
   align-self: flex-start;
   color: #4f46e5;

@@ -89,7 +89,7 @@ func (h *ScheduleHandler) KibizWeek(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in.Absences, err = h.Absences.ListByDateRangeTypes(ctx, from, to, []model.AbsenceType{
-		model.AbsenceVacation, model.AbsenceCompensationDay, model.AbsenceSick, model.AbsenceOther,
+		model.AbsenceVacation, model.AbsenceCompensationDay, model.AbsenceSick, model.AbsenceChildSick, model.AbsenceOther,
 	}); err != nil {
 		fail(err)
 		return

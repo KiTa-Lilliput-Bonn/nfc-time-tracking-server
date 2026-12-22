@@ -12,6 +12,8 @@ const (
 	RequestTimeEntry ChangeRequestKind = "time_entry"
 	// RequestVacation beantragt Urlaub für einen Zeitraum.
 	RequestVacation ChangeRequestKind = "vacation"
+	// RequestChildSick meldet Kinderkrankentage für einen Zeitraum.
+	RequestChildSick ChangeRequestKind = "child_sick"
 )
 
 type ChangeRequestStatus string

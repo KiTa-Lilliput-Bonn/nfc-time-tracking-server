@@ -29,6 +29,7 @@ import {
 import { fetchEmployees } from '@/api/employees'
 import BalanceCard from '@/components/BalanceCard.vue'
 import VacationBalanceBar from '@/components/VacationBalanceBar.vue'
+import EmployeeChildSickCard from '@/components/EmployeeChildSickCard.vue'
 import TimeTable from '@/components/TimeTable.vue'
 import type {
   Absence,
@@ -241,7 +242,9 @@ const scheduleByDate = computed(() => {
 
 function absenceTypeLabel(t: string) {
   if (t === 'sick') return 'Krank'
+  if (t === 'child_sick') return 'Kind krank'
   if (t === 'vacation') return 'Urlaub'
+  if (t === 'compensation_day') return 'Ausgleichstag'
   return 'Sonstiges'
 }
 
@@ -449,6 +452,8 @@ async function submitVacationEdit() {
         <VacationBalanceBar v-else :balance="employeeVacation" show-breakdown />
       </template>
     </Card>
+
+    <EmployeeChildSickCard :employee-id="employee.id" :can-edit="canManageEmployee" />
 
     <div class="tabs">
       <button

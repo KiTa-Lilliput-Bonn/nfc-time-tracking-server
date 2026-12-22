@@ -315,6 +315,7 @@ func loadWeekData(
 		model.AbsenceVacation,
 		model.AbsenceCompensationDay,
 		model.AbsenceSick,
+		model.AbsenceChildSick,
 		model.AbsenceOther,
 	})
 	if err != nil {

@@ -45,6 +45,7 @@ const (
 	EntityChildNotice          = "child_notice"
 	EntityGroupAccount         = "group_account"
 	EntityChildRetention       = "child_retention"
+	EntityChildSick            = "child_sick"
 )
 
 // Event is a persisted audit log row.

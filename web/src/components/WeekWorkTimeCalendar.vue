@@ -186,6 +186,7 @@ function statusBannerText(iso: string): string {
   const half = a.half_day ? ' (½ Tag)' : ''
   if (a.absence_type === 'vacation') return `Urlaub${half}`
   if (a.absence_type === 'sick') return `Krank${half}`
+  if (a.absence_type === 'child_sick') return `Kind krank${half}`
   if (a.absence_type === 'compensation_day') return `Ausgleichstag${half}`
   if (a.absence_type === 'other') return `Abwesend${half}`
   return ''

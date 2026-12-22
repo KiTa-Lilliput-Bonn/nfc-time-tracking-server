@@ -9,10 +9,12 @@ import Tag from 'primevue/tag'
 import Textarea from 'primevue/textarea'
 import { useToast } from 'primevue/usetoast'
 
+import { fetchMyChildSick } from '@/api/childSick'
 import { fetchMeCorrections, fetchMeTimes } from '@/api/me'
 import { createMyRequest, fetchMyRequests, withdrawMyRequest } from '@/api/requests'
-import type { ChangeRequest, ChangeRequestKind, TimeCorrection, WorkPeriod } from '@/types/api'
+import type { ChangeRequest, ChangeRequestKind, ChildSickBalance, TimeCorrection, WorkPeriod } from '@/types/api'
 import { getApiErrorMessage } from '@/utils/apiError'
+import { formatDays } from '@/utils/hours'
 import {
   requestKindLabel,
   requestStatusLabel,
@@ -35,11 +37,12 @@ const kindOptions: { label: string; value: ChangeRequestKind }[] = [
   { label: 'Zeit korrigieren', value: 'time_correction' },
   { label: 'Zeit nachtragen', value: 'time_entry' },
   { label: 'Urlaub', value: 'vacation' },
+  { label: 'Kind krank', value: 'child_sick' },
 ]
 
 function kindFromQuery(): ChangeRequestKind {
   const q = route.query.type
-  if (q === 'vacation' || q === 'time_entry' || q === 'time_correction') return q
+  if (q === 'vacation' || q === 'child_sick' || q === 'time_entry' || q === 'time_correction') return q
   return 'time_correction'
 }
 
@@ -143,7 +146,20 @@ watch(singleDay, (v) => {
   if (!v) halfDay.value = false
 })
 
-const reasonRequired = computed(() => kind.value !== 'vacation')
+/** Urlaub und Kind krank: Zeitraum statt Uhrzeiten. */
+const isRange = computed(() => kind.value === 'vacation' || kind.value === 'child_sick')
+const reasonRequired = computed(() => !isRange.value)
+
+const childSick = ref<ChildSickBalance | null>(null)
+async function loadChildSick() {
+  if (kind.value !== 'child_sick') return
+  try {
+    childSick.value = await fetchMyChildSick(Number(dateFrom.value.slice(0, 4)) || undefined)
+  } catch {
+    childSick.value = null
+  }
+}
+watch([kind, () => dateFrom.value.slice(0, 4)], () => void loadChildSick())
 
 function warn(summary: string) {
   toast.add({ severity: 'warn', summary, life: 8000 })
@@ -155,12 +171,12 @@ async function submit() {
     return
   }
   let body: Parameters<typeof createMyRequest>[0]
-  if (kind.value === 'vacation') {
+  if (kind.value === 'vacation' || kind.value === 'child_sick') {
     if (!dateFrom.value || !dateTo.value) {
       warn('Bitte Zeitraum angeben.')
       return
     }
-    body = { kind: 'vacation', date_from: dateFrom.value, date_to: dateTo.value, half_day: halfDay.value, reason: reason.value.trim() }
+    body = { kind: kind.value, date_from: dateFrom.value, date_to: dateTo.value, half_day: halfDay.value, reason: reason.value.trim() }
   } else {
     const inst = buildCorrectionTimeInstants(workDate.value, timeIn.value, timeOut.value)
     if (!inst) {
@@ -189,6 +205,7 @@ async function submit() {
     reason.value = ''
     await loadList()
     await loadDay()
+    await loadChildSick()
   } catch (e) {
     toast.add({ severity: 'error', summary: 'Antrag nicht möglich', detail: getApiErrorMessage(e), life: 10000 })
   } finally {
@@ -210,6 +227,7 @@ async function withdraw(r: ChangeRequest) {
 onMounted(() => {
   void loadList()
   void loadDay()
+  void loadChildSick()
 })
 </script>
 
@@ -230,7 +248,7 @@ onMounted(() => {
         />
 
         <div class="form">
-          <template v-if="kind !== 'vacation'">
+          <template v-if="!isRange">
             <label for="rq-date">Datum</label>
             <input id="rq-date" v-model="workDate" type="date" :max="today" class="p-inputtext p-component w" />
           </template>
@@ -256,7 +274,7 @@ onMounted(() => {
             </div>
           </template>
 
-          <template v-if="kind !== 'vacation'">
+          <template v-if="!isRange">
             <div class="two">
               <div>
                 <label for="rq-in">Kommen</label>
@@ -285,13 +303,25 @@ onMounted(() => {
               <label for="rq-half">Halber Tag</label>
             </div>
             <p class="muted small">Wochenenden, Feiertage, Schließtage und Ihre freien Tage werden nicht mitgezählt.</p>
+            <template v-if="kind === 'child_sick'">
+              <p class="muted small">
+                Bitte keine Diagnosen eintragen. Die Bescheinigung vom Kinderarzt reichen Sie wie gewohnt ein.
+              </p>
+              <p v-if="childSick" class="cs-note" data-testid="child-sick-request-count">
+                Kinderkrankentage {{ childSick.year }}: bisher {{ formatDays(childSick.taken) }}
+                <template v-if="childSick.profile_year > 0">
+                  von {{ formatDays(childSick.entitlement) }} genommen
+                </template>
+                <template v-else>genommen</template>
+              </p>
+            </template>
           </template>
 
           <label for="rq-reason">{{ reasonRequired ? 'Grund (Pflicht)' : 'Bemerkung (optional)' }}</label>
           <Textarea id="rq-reason" v-model="reason" rows="2" auto-resize class="w" />
 
           <Button
-            :label="kind === 'vacation' ? 'Urlaub beantragen' : 'Antrag stellen'"
+            :label="kind === 'vacation' ? 'Urlaub beantragen' : kind === 'child_sick' ? 'Kind krank melden' : 'Antrag stellen'"
             :loading="submitting"
             class="submit"
             data-testid="request-submit"
@@ -405,6 +435,11 @@ onMounted(() => {
 }
 .period-note {
   font-size: 0.8rem;
+}
+.cs-note {
+  margin: 0.25rem 0 0;
+  color: #334155;
+  font-size: 0.9rem;
 }
 .submit {
   margin-top: 0.75rem;

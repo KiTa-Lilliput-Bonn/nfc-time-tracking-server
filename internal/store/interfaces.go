@@ -206,6 +206,13 @@ type ChangeRequestStore interface {
 	Reopen(ctx context.Context, id int) error
 }
 
+// ChildSickStore hält je Person und Jahr die Angaben für den Kinderkrankentage-Anspruch.
+type ChildSickStore interface {
+	ListProfiles(ctx context.Context, userID int) ([]model.ChildSickProfile, error)
+	SetProfile(ctx context.Context, p model.ChildSickProfile) error
+	DeleteProfile(ctx context.Context, userID, year int) error
+}
+
 // GroupCashStore verwaltet Gruppenkassen (Kassenwarte, Monatsanspruch, Buchungen, Belege).
 type GroupCashStore interface {
 	// ListBoxes liefert alle Kassen (auch ausgeblendete), sortiert nach Name.

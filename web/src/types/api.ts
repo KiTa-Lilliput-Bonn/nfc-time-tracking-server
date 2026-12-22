@@ -169,7 +169,7 @@ export interface Absence {
   id: number
   user_id: number
   absence_date: string
-  absence_type: 'sick' | 'vacation' | 'other' | 'compensation_day'
+  absence_type: 'sick' | 'vacation' | 'other' | 'compensation_day' | 'child_sick'
   half_day: boolean
   created_by: number
   created_at: string
@@ -521,7 +521,7 @@ export interface TeamOverviewRow {
   compensation_day_claims_open: number
 }
 
-export type ChangeRequestKind = 'time_correction' | 'time_entry' | 'vacation'
+export type ChangeRequestKind = 'time_correction' | 'time_entry' | 'vacation' | 'child_sick'
 export type ChangeRequestStatus = 'pending' | 'approved' | 'rejected' | 'withdrawn'
 
 /** Antrag von Mitarbeitenden, wird erst nach Freigabe durch die Leitung wirksam. */
@@ -542,6 +542,8 @@ export interface ChangeRequest {
   half_day: boolean
   vacation_days?: number
   vacation_dates?: string[]
+  /** Nur „Kind krank“: Kinderkrankentage im Jahr des Antrags (ohne diesen Antrag). */
+  child_sick?: ChildSickBalance
   reason: string
   decided_by?: number
   decided_by_name?: string
@@ -742,4 +744,36 @@ export interface KibizWeek {
   qualifications: Record<string, Qualification>
   options: KibizOptions
   rates_configured: boolean
+}
+
+/** Gesetzliche Werte für Kinderkrankentage ab einem Jahr (§ 45 SGB V). */
+export interface ChildSickRule {
+  from_year: number
+  days_per_child: number
+  max_days: number
+  days_per_child_single: number
+  max_days_single: number
+}
+
+/** Angaben einer Person ab einem Jahr: Kinder unter 12, alleinerziehend. */
+export interface ChildSickProfile {
+  user_id: number
+  year: number
+  children: number
+  single_parent: boolean
+}
+
+/** Kinderkrankentage eines Jahres: Anspruch, genommen, Rest. */
+export interface ChildSickBalance {
+  year: number
+  children: number
+  single_parent: boolean
+  /** Jahr, ab dem die Angaben gelten (0 = keine Angaben). */
+  profile_year: number
+  rule: ChildSickRule
+  entitlement: number
+  taken: number
+  remaining: number
+  dates: string[] | null
+  profiles?: ChildSickProfile[] | null
 }

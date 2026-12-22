@@ -69,6 +69,7 @@ func (h *ScheduleHandler) PlanningWeek(w http.ResponseWriter, r *http.Request) {
 		model.AbsenceVacation,
 		model.AbsenceCompensationDay,
 		model.AbsenceSick,
+		model.AbsenceChildSick,
 		model.AbsenceOther,
 	})
 	if err != nil {
