@@ -5,6 +5,9 @@ server:
   host: "0.0.0.0"
   # Optional: feste LAN-IP/Hostname für QR-Pairing (Feld u), wenn Auto-Erkennung fehlschlägt.
   # pairing_advertise_host: "192.168.1.10"
+  # Optional: Reverse-Proxys (IPs/CIDRs), deren X-Forwarded-For/-Proto übernommen wird.
+  # Leer = Header ignorieren. Details im README (Reverse-Proxy und Sicherheit).
+  # trusted_proxies: ["172.30.80.1"]
   tls:
     enabled: false
     cert_file: ""

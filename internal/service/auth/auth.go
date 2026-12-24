@@ -18,8 +18,15 @@ type Claims struct {
 	Role     string `json:"role"`
 	// GroupAccountID ist bei Tokens eines Gruppenaccounts gesetzt (UserID ist dann 0).
 	GroupAccountID int `json:"group_account_id,omitempty"`
-	// SessionVersion: Stand des Gruppenaccounts beim Anmelden; Passwort zurücksetzen meldet ab.
+	// SessionVersion: Sitzungsstand des Kontos beim Anmelden. Passwort ändern oder zurücksetzen,
+	// SSO trennen (Benutzer) bzw. Passwort neu setzen (Gruppenaccount) erhöht ihn und meldet so überall ab.
 	SessionVersion int `json:"session_version,omitempty"`
+	// LoginMethod: "password" oder "sso"; leer bei Tokens von vor dieser Änderung.
+	LoginMethod string `json:"login_method,omitempty"`
+	// LoginAt: Zeitpunkt der eigentlichen Anmeldung (Unix-Sekunden); bleibt beim Erneuern erhalten.
+	LoginAt int64 `json:"login_at,omitempty"`
+	// MustChangePassword wird bei jeder Anfrage aus der Datenbank übernommen (nicht im Token).
+	MustChangePassword bool `json:"-"`
 	jwt.RegisteredClaims
 }
 
@@ -47,8 +54,25 @@ func (s *Service) SetGroupAccountLookup(f GroupAccountLookup) {
 	s.groupLookup = f
 }
 
-// UserLookup liefert den aktuellen Stand eines Benutzers (aktiv, Rolle) aus der Datenbank.
-type UserLookup func(ctx context.Context, userID int) (active bool, role string, err error)
+// Anmeldewege für Claims.LoginMethod.
+const (
+	LoginMethodPassword = "password"
+	LoginMethodSSO      = "sso"
+)
+
+// MaxUserSessionAge: so lange nach der Anmeldung darf ein Benutzer-Token höchstens erneuert werden.
+const MaxUserSessionAge = 7 * 24 * time.Hour
+
+// UserState ist der aktuelle Stand eines Benutzers aus der Datenbank.
+type UserState struct {
+	Active             bool
+	Role               string
+	SessionVersion     int
+	MustChangePassword bool
+}
+
+// UserLookup liefert den aktuellen Stand eines Benutzers aus der Datenbank.
+type UserLookup func(ctx context.Context, userID int) (UserState, error)
 
 // SetUserLookup aktiviert die Prüfung jedes Tokens gegen den aktuellen Benutzerstand:
 // deaktivierte oder gelöschte Konten werden sofort abgewiesen, Rollenänderungen
@@ -79,12 +103,13 @@ func (s *Service) CurrentClaims(ctx context.Context, c *Claims) (*Claims, error)
 	if s.lookup == nil {
 		return c, nil
 	}
-	active, role, err := s.lookup(ctx, c.UserID)
-	if err != nil || !active {
+	st, err := s.lookup(ctx, c.UserID)
+	if err != nil || !st.Active || st.SessionVersion != c.SessionVersion {
 		return nil, ErrUserInactive
 	}
 	out := *c
-	out.Role = role
+	out.Role = st.Role
+	out.MustChangePassword = st.MustChangePassword
 	return &out, nil
 }
 
@@ -112,14 +137,48 @@ func (s *Service) CheckPassword(password, hash string) bool {
 	return bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
 }
 
+// dummyHash dient für gleich lange Antwortzeiten bei unbekannten Benutzernamen.
+var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("nfc-dummy-password-for-timing"), bcrypt.DefaultCost)
+
+// SpendPasswordCheck rechnet einen Passwortvergleich ohne Ergebnis, damit ein unbekannter
+// Benutzername nicht an der kürzeren Antwortzeit erkennbar ist.
+func (s *Service) SpendPasswordCheck(password string) {
+	_ = bcrypt.CompareHashAndPassword(dummyHash, []byte(password))
+}
+
+// TokenParams beschreibt ein Benutzer-Token.
+type TokenParams struct {
+	UserID         int
+	Username       string
+	Role           string
+	SessionVersion int
+	LoginMethod    string
+	// LoginAt: Zeitpunkt der Anmeldung; zero = jetzt.
+	LoginAt time.Time
+}
+
+// IssueToken stellt ein Benutzer-Token mit Sitzungsstand 0 und ohne Anmeldeweg aus (Tests, Altaufrufe).
 func (s *Service) IssueToken(userID int, username, role string) (string, error) {
+	return s.IssueUserToken(TokenParams{UserID: userID, Username: username, Role: role})
+}
+
+// IssueUserToken stellt ein Benutzer-Token aus.
+func (s *Service) IssueUserToken(p TokenParams) (string, error) {
+	now := time.Now()
+	loginAt := p.LoginAt
+	if loginAt.IsZero() {
+		loginAt = now
+	}
 	claims := &Claims{
-		UserID:   userID,
-		Username: username,
-		Role:     role,
+		UserID:         p.UserID,
+		Username:       p.Username,
+		Role:           p.Role,
+		SessionVersion: p.SessionVersion,
+		LoginMethod:    p.LoginMethod,
+		LoginAt:        loginAt.Unix(),
 		RegisteredClaims: jwt.RegisteredClaims{
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Duration(s.expiryHours) * time.Hour)),
-			IssuedAt:  jwt.NewNumericDate(time.Now()),
+			ExpiresAt: jwt.NewNumericDate(now.Add(time.Duration(s.expiryHours) * time.Hour)),
+			IssuedAt:  jwt.NewNumericDate(now),
 		},
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
@@ -143,6 +202,17 @@ func (s *Service) IssueGroupToken(groupAccountID int, username string, sessionVe
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 	return token.SignedString(s.jwtSecret)
+}
+
+// LoginTime liefert den Anmeldezeitpunkt eines Tokens (bei alten Tokens: Ausstellungszeit).
+func (c *Claims) LoginTime() time.Time {
+	if c.LoginAt > 0 {
+		return time.Unix(c.LoginAt, 0)
+	}
+	if c.IssuedAt != nil {
+		return c.IssuedAt.Time
+	}
+	return time.Time{}
 }
 
 func (s *Service) VerifyToken(tokenStr string) (*Claims, error) {

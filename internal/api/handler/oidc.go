@@ -113,10 +113,21 @@ func (h *OIDCHandler) Callback(w http.ResponseWriter, r *http.Request) {
 		redirectLoginError(w, r, code)
 		return
 	}
-	token, err := h.Auth.IssueToken(u.ID, u.Username, string(u.Role))
+	token, err := h.Auth.IssueUserToken(authsvc.TokenParams{
+		UserID: u.ID, Username: u.Username, Role: string(u.Role),
+		SessionVersion: u.SessionVersion, LoginMethod: authsvc.LoginMethodSSO,
+	})
 	if err != nil {
 		redirectLoginError(w, r, ssoErrFailed)
 		return
+	}
+	if h.Audit != nil {
+		uid := u.ID
+		h.Audit.Log(r.Context(), audit.Entry{
+			ActorUserID: &uid, ActorRole: string(u.Role), Action: audit.ActionLogin,
+			EntityType: audit.EntityLogin, EntityID: auditID(u.ID), TargetUserID: &uid,
+			Summary: audit.JSONSummary(map[string]any{"username": u.Username, "ip": r.RemoteAddr, "method": authsvc.LoginMethodSSO}),
+		})
 	}
 	frag := url.Values{}
 	frag.Set("token", token)

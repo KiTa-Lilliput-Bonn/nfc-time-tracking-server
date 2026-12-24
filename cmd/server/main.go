@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"nfc-time-tracking-server/internal/api"
+	"nfc-time-tracking-server/internal/api/handler"
+	apimw "nfc-time-tracking-server/internal/api/middleware"
 	"nfc-time-tracking-server/internal/audit"
 	"nfc-time-tracking-server/internal/bootstrap"
 	"nfc-time-tracking-server/internal/config"
@@ -48,6 +50,11 @@ func main() {
 		log.Fatalf("test mode: %v", err)
 	}
 	testMode, testModeOn := bootstrap.ActiveTestMode()
+
+	proxyTrust, err := apimw.NewProxyTrust(cfg.Server.TrustedProxies)
+	if err != nil {
+		log.Fatalf("Konfiguration: %v", err)
+	}
 
 	logCloser, err := logging.Setup(cfg.Logging)
 	if err != nil {
@@ -211,13 +218,7 @@ func main() {
 	}()
 
 	// Jedes Token wird gegen den aktuellen Benutzerstand geprüft (deaktiviert, Rolle).
-	authService.SetUserLookup(func(ctx context.Context, id int) (bool, string, error) {
-		u, err := users.GetByID(ctx, id)
-		if err != nil {
-			return false, "", err
-		}
-		return u.Active, string(u.Role), nil
-	})
+	authService.SetUserLookup(handler.UserStateLookup(users))
 	attendance := sqlite.NewAttendanceStore(db)
 	authService.SetGroupAccountLookup(func(ctx context.Context, id int) (bool, int, error) {
 		a, err := attendance.GetGroupAccount(ctx, id)
@@ -259,6 +260,8 @@ func main() {
 		Server:             cfg.Server,
 		ApiPairedClients:   apiClients,
 		ApiPairingSessions: apiPairingSessions,
+		ProxyTrust:         proxyTrust,
+		HealthCheck:        func(ctx context.Context) error { return db.DB.PingContext(ctx) },
 		LanEmployeeSync:       lanEmpSync,
 		WorkPeriods:           workPeriods,
 		Corrections:           corrections,
@@ -299,15 +302,29 @@ func main() {
 		},
 	})
 
-	var handler http.Handler = apiHandler
+	var httpHandler http.Handler = apiHandler
 	if staticFS, err := web.FS(); err == nil {
-		handler = api.WithSPA(apiHandler, staticFS)
+		httpHandler = api.WithSPA(apiHandler, staticFS)
 	} else {
 		log.Printf("web UI embed: %v", err)
+	}
+	httpHandler = api.WithSecurityHeaders(httpHandler, proxyTrust)
+	if proxyTrust.Enabled() {
+		log.Printf("Reverse-Proxy: X-Forwarded-For/-Proto werden von %v übernommen", cfg.Server.TrustedProxies)
 	}
 
 	addr := fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port)
 	log.Printf("NFC Time Tracking Server listening on http://%s", addr)
-	srv := &http.Server{Addr: addr, Handler: handler}
+	srv := &http.Server{
+		Addr:    addr,
+		Handler: httpHandler,
+		// Zeitlimits gegen hängende oder absichtlich langsame Verbindungen. Großzügig gewählt,
+		// damit Excel-Import und Belegfotos über das Handynetz und PDF-Exporte durchgehen.
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       2 * time.Minute,
+		WriteTimeout:      5 * time.Minute,
+		IdleTimeout:       2 * time.Minute,
+		MaxHeaderBytes:    64 << 10,
+	}
 	runPlatformUI(srv, cfg)
 }

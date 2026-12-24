@@ -6,6 +6,10 @@ const (
 	ActionCreate = "create"
 	ActionUpdate = "update"
 	ActionDelete = "delete"
+	// Anmeldung: erfolgreich, fehlgeschlagen, Konto wegen Fehlversuchen gesperrt.
+	ActionLogin       = "login"
+	ActionLoginFailed = "login_failed"
+	ActionLoginLocked = "login_locked"
 )
 
 // Entity types for audit summaries.
@@ -46,6 +50,7 @@ const (
 	EntityGroupAccount         = "group_account"
 	EntityChildRetention       = "child_retention"
 	EntityChildSick            = "child_sick"
+	EntityLogin                = "login"
 )
 
 // Event is a persisted audit log row.

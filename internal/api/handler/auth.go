@@ -2,9 +2,14 @@ package handler
 
 import (
 	"encoding/json"
+	"fmt"
+	"log"
 	"net/http"
+	"strconv"
+	"time"
 
 	"nfc-time-tracking-server/internal/api/middleware"
+	"nfc-time-tracking-server/internal/audit"
 	"nfc-time-tracking-server/internal/api/response"
 	"nfc-time-tracking-server/internal/model"
 	"nfc-time-tracking-server/internal/store"
@@ -19,6 +24,57 @@ type AuthHandler struct {
 	Groups        store.GroupStore
 	// PasswordLogin: auth.oidc.password_login ("" bzw. "all" = alle dürfen mit Passwort anmelden).
 	PasswordLogin string
+	// Guard sperrt einen Benutzernamen nach zu vielen Fehlversuchen; nil = keine Sperre.
+	Guard *authsvc.LoginGuard
+	// Audit protokolliert Anmeldungen und Fehlversuche; nil = nicht protokollieren.
+	Audit *audit.Logger
+}
+
+// auditLogin schreibt ein Anmelde-Ereignis (mit Client-IP, wie sie die Proxy-Prüfung ermittelt hat).
+func (h *AuthHandler) auditLogin(r *http.Request, action, username string, userID int, role, method string) {
+	if h.Audit == nil {
+		return
+	}
+	e := audit.Entry{
+		ActorRole:  role,
+		Action:     action,
+		EntityType: audit.EntityLogin,
+		Summary: audit.JSONSummary(map[string]any{
+			"username": username, "ip": r.RemoteAddr, "method": method,
+		}),
+	}
+	if e.ActorRole == "" {
+		e.ActorRole = "anonymous"
+	}
+	if userID != 0 {
+		uid := userID
+		e.ActorUserID = &uid
+		e.TargetUserID = &uid
+		e.EntityID = strconv.Itoa(userID)
+	}
+	h.Audit.Log(r.Context(), e)
+}
+
+// loginFailed zählt einen Fehlversuch und protokolliert ihn.
+func (h *AuthHandler) loginFailed(r *http.Request, username string, userID int, role string) {
+	h.auditLogin(r, audit.ActionLoginFailed, username, userID, role, authsvc.LoginMethodPassword)
+	if h.Guard.Fail(username) {
+		log.Printf("auth: Benutzername %q nach %d Fehlversuchen für %s gesperrt (zuletzt von %s)",
+			username, authsvc.LockoutMaxFailures, authsvc.LockoutDuration, r.RemoteAddr)
+		h.auditLogin(r, audit.ActionLoginLocked, username, userID, role, authsvc.LoginMethodPassword)
+	}
+}
+
+// rejectIfLocked antwortet mit 429, solange der Benutzername gesperrt ist.
+func (h *AuthHandler) rejectIfLocked(w http.ResponseWriter, username string) bool {
+	locked, d := h.Guard.Locked(username)
+	if !locked {
+		return false
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(int(d.Seconds())+1))
+	minutes := int(d.Minutes()) + 1
+	response.Error(w, http.StatusTooManyRequests, fmt.Sprintf("Zu viele Fehlversuche. Bitte in %d Minuten erneut versuchen.", minutes))
+	return true
 }
 
 type loginBody struct {
@@ -52,6 +108,9 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		response.Error(w, http.StatusBadRequest, "invalid json")
 		return
 	}
+	if h.rejectIfLocked(w, body.Username) {
+		return
+	}
 	u, err := h.Users.GetByUsername(r.Context(), body.Username)
 	if err != nil && h.GroupAccounts != nil {
 		if ga, gerr := h.GroupAccounts.GetGroupAccountByUsername(r.Context(), body.Username); gerr == nil {
@@ -59,11 +118,15 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err != nil || !u.Active {
+	if err != nil {
+		// Unbekannter Name: trotzdem einen Passwortvergleich rechnen, damit die Antwortzeit nichts verrät.
+		h.Auth.SpendPasswordCheck(body.Password)
+		h.loginFailed(r, body.Username, 0, "")
 		response.Error(w, http.StatusUnauthorized, "invalid credentials")
 		return
 	}
-	if !h.Auth.CheckPassword(body.Password, u.PasswordHash) {
+	if !h.Auth.CheckPassword(body.Password, u.PasswordHash) || !u.Active {
+		h.loginFailed(r, body.Username, u.ID, string(u.Role))
 		response.Error(w, http.StatusUnauthorized, "invalid credentials")
 		return
 	}
@@ -71,7 +134,12 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		response.Error(w, http.StatusForbidden, "password login disabled")
 		return
 	}
-	token, err := h.Auth.IssueToken(u.ID, u.Username, string(u.Role))
+	h.Guard.Success(body.Username)
+	h.auditLogin(r, audit.ActionLogin, u.Username, u.ID, string(u.Role), authsvc.LoginMethodPassword)
+	token, err := h.Auth.IssueUserToken(authsvc.TokenParams{
+		UserID: u.ID, Username: u.Username, Role: string(u.Role),
+		SessionVersion: u.SessionVersion, LoginMethod: authsvc.LoginMethodPassword,
+	})
 	if err != nil {
 		response.Error(w, http.StatusInternalServerError, "token error")
 		return
@@ -96,10 +164,12 @@ func toUserPublic(u *model.User) userPublic {
 // loginGroupAccount meldet ein Gruppengerät an. Gruppenaccounts haben kein SSO, daher gilt
 // auth.oidc.password_login für sie nicht.
 func (h *AuthHandler) loginGroupAccount(w http.ResponseWriter, r *http.Request, ga *model.GroupAccount, password string) {
-	if !ga.Active || !h.Auth.CheckPassword(password, ga.PasswordHash) {
+	if !h.Auth.CheckPassword(password, ga.PasswordHash) || !ga.Active {
+		h.loginFailed(r, ga.Username, 0, model.RoleGroupAccount)
 		response.Error(w, http.StatusUnauthorized, "invalid credentials")
 		return
 	}
+	h.Guard.Success(ga.Username)
 	pub, err := h.groupAccountPublic(r, ga)
 	if err != nil {
 		response.Error(w, http.StatusUnauthorized, "invalid credentials")
@@ -190,7 +260,11 @@ func (h *AuthHandler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		response.Error(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
+	if h.rejectIfLocked(w, u.Username) {
+		return
+	}
 	if !h.Auth.CheckPassword(body.CurrentPassword, u.PasswordHash) {
+		h.loginFailed(r, u.Username, u.ID, string(u.Role))
 		response.Error(w, http.StatusUnauthorized, "invalid current password")
 		return
 	}
@@ -203,7 +277,38 @@ func (h *AuthHandler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		response.Error(w, http.StatusInternalServerError, "update failed")
 		return
 	}
-	response.JSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	h.Guard.Success(u.Username)
+	if h.Audit != nil {
+		h.Audit.Log(r.Context(), audit.Entry{
+			ActorUserID: &uid, ActorRole: string(u.Role), Action: audit.ActionUpdate,
+			EntityType: audit.EntityUser, EntityID: strconv.Itoa(uid), TargetUserID: &uid,
+			Summary: `{"password_changed":true}`,
+		})
+	}
+	// Der Passwortwechsel erhöht den Sitzungsstand und meldet damit alle anderen Geräte ab.
+	// Dieses Gerät bekommt ein neues Token.
+	fresh, err := h.Users.GetByID(r.Context(), uid)
+	if err != nil {
+		response.Error(w, http.StatusInternalServerError, "token error")
+		return
+	}
+	method := authsvc.LoginMethodPassword
+	if c := middleware.TokenClaims(r); c != nil && c.LoginMethod != "" {
+		method = c.LoginMethod
+	}
+	token, err := h.Auth.IssueUserToken(authsvc.TokenParams{
+		UserID: fresh.ID, Username: fresh.Username, Role: string(fresh.Role),
+		SessionVersion: fresh.SessionVersion, LoginMethod: method,
+	})
+	if err != nil {
+		response.Error(w, http.StatusInternalServerError, "token error")
+		return
+	}
+	response.JSON(w, http.StatusOK, map[string]interface{}{
+		"status":             "ok",
+		"token":              token,
+		"expires_in_seconds": h.Auth.ExpirySeconds(),
+	})
 }
 
 func (h *AuthHandler) Refresh(w http.ResponseWriter, r *http.Request) {
@@ -238,7 +343,21 @@ func (h *AuthHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 		response.Error(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
-	token, err := h.Auth.IssueToken(u.ID, u.Username, string(u.Role))
+	// Erneuern verlängert die Anmeldung nicht endlos: nach MaxUserSessionAge ist neu anmelden nötig.
+	c := middleware.TokenClaims(r)
+	if c == nil {
+		response.Error(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	loginAt := c.LoginTime()
+	if loginAt.IsZero() || time.Since(loginAt) > authsvc.MaxUserSessionAge {
+		response.Error(w, http.StatusUnauthorized, "session expired")
+		return
+	}
+	token, err := h.Auth.IssueUserToken(authsvc.TokenParams{
+		UserID: u.ID, Username: u.Username, Role: string(u.Role),
+		SessionVersion: u.SessionVersion, LoginMethod: c.LoginMethod, LoginAt: loginAt,
+	})
 	if err != nil {
 		response.Error(w, http.StatusInternalServerError, "token error")
 		return
