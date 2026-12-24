@@ -218,6 +218,7 @@ func NewRouter(d Deps) http.Handler {
 			r.Get("/me/profile", me.Profile)
 			r.Get("/me/schedule-bound", me.GetScheduleBound)
 			r.Get("/me/schedule", me.Schedule)
+			r.Get("/me/attention", me.Attention)
 			r.Get("/me/absences", me.ListAbsences)
 			r.Get("/me/corrections", me.ListCorrections)
 			r.Get("/me/requests", rq.ListMine)
@@ -288,7 +289,11 @@ func NewRouter(d Deps) http.Handler {
 			ScheduleBound:        d.ScheduleBound,
 			Schedules:            d.Schedules,
 			ShiftAlertDismissals: d.ShiftAlertDismissals,
+			Groups:               d.GroupStore,
 			Audit:                d.Audit,
+		}
+		if d.Attendance != nil {
+			dh.Attendance = d.Attendance
 		}
 		sah := &handler.ShiftAlertConfigHandler{Settings: d.Settings, Audit: d.Audit}
 		hh := &handler.HolidayHandler{Holidays: d.Holidays, Audit: d.Audit}
@@ -299,6 +304,8 @@ func NewRouter(d Deps) http.Handler {
 			r.Use(apimw.RequireRole(leitung...))
 			r.Get("/dashboard/team-overview", dh.TeamOverview)
 			r.Get("/dashboard/schedule-gaps", dh.ScheduleGaps)
+			r.Get("/dashboard/today", dh.Today)
+			r.Get("/team-absences", dh.TeamAbsences)
 			r.Get("/dashboard/shift-alerts", dh.ShiftAlerts)
 			r.Post("/dashboard/shift-alerts/dismiss", dh.DismissShiftAlert)
 			r.Get("/requests", rq.List)

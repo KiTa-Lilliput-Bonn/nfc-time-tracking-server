@@ -21,9 +21,15 @@ import {
   type AttendanceDay,
 } from '@/api/attendance'
 import { getApiErrorMessage } from '@/utils/apiError'
+import { useAuthStore } from '@/stores/auth'
+import { SSO_LOGOUT_URL } from '@/api/sso'
 
 const router = useRouter()
 const toast = useToast()
+const auth = useAuthStore()
+
+/** Gruppen-Tablet im Flur: Vollbild mit Uhr, ohne Navigation. */
+const kiosk = computed(() => auth.role === 'gruppe')
 
 const access = ref<AttendanceAccess | null>(null)
 const day = ref<AttendanceDay | null>(null)
@@ -201,11 +207,118 @@ function partialHint(c: AttendanceChild): string {
 function actionLabel(c: AttendanceChild): string {
   return c.arrived_at ? 'Gegangen' : 'Gekommen'
 }
+
+// --- Tablet-Modus ---
+
+const clock = ref(new Date())
+let clockTimer: number | undefined
+onMounted(() => {
+  clockTimer = window.setInterval(() => (clock.value = new Date()), 10_000)
+})
+onUnmounted(() => window.clearInterval(clockTimer))
+const clockText = computed(() => clock.value.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }))
+const kioskDate = computed(() => clock.value.toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit' }))
+const currentGroupName = computed(() => {
+  if (!groupId.value) return 'alle Gruppen'
+  return `Gruppe ${day.value?.groups.find((g) => g.id === groupId.value)?.name ?? ''}`
+})
+const defaultGroupName = computed(() => {
+  const id = access.value?.default_group_id
+  return day.value?.groups.find((g) => g.id === id)?.name ?? ''
+})
+const presentNow = computed(() => allChildren.value.filter((c) => status(c) === 'present').length)
+const expectedTotal = computed(() => allChildren.value.filter((c) => status(c) !== 'absent').length)
+
+/** Für heute gemeldete Kinder (krank, Urlaub, kommt später …). */
+const reported = computed(() =>
+  allChildren.value
+    .filter((c) => c.notice)
+    .map((c) => ({ id: c.id, text: `${childName(c)} · ${noticeShort(c.notice!)}` })),
+)
+
+/** Nach 5 Minuten ohne Bedienung zurück auf heute und die eigene Gruppe. */
+const IDLE_MS = 5 * 60_000
+let idleTimer: number | undefined
+function resetIdle() {
+  if (!kiosk.value) return
+  window.clearTimeout(idleTimer)
+  idleTimer = window.setTimeout(() => {
+    if (sheetOpen.value) {
+      resetIdle()
+      return
+    }
+    filter.value = 'all'
+    if (access.value) groupId.value = access.value.default_group_id
+    if (date.value !== today.value) date.value = today.value
+  }, IDLE_MS)
+}
+onMounted(() => {
+  window.addEventListener('pointerdown', resetIdle)
+  window.addEventListener('keydown', resetIdle)
+  resetIdle()
+})
+onUnmounted(() => {
+  window.removeEventListener('pointerdown', resetIdle)
+  window.removeEventListener('keydown', resetIdle)
+  window.clearTimeout(idleTimer)
+})
+
+/** Abmelden versteckt: Uhr 3 Sekunden gedrückt halten (Kinder tippen sonst aus Versehen). */
+const pressing = ref(false)
+let pressTimer: number | undefined
+function pressStart() {
+  pressing.value = true
+  window.clearTimeout(pressTimer)
+  pressTimer = window.setTimeout(() => {
+    pressing.value = false
+    if (auth.logout()) {
+      window.location.href = SSO_LOGOUT_URL
+      return
+    }
+    void router.push('/login')
+  }, 3000)
+}
+function pressEnd() {
+  pressing.value = false
+  window.clearTimeout(pressTimer)
+}
 </script>
 
 <template>
-  <div class="att">
-    <div class="bar">
+  <div class="att" :class="{ 'att--kiosk': kiosk }">
+    <header v-if="kiosk" class="kiosk-head" data-testid="kiosk-head">
+      <button
+        type="button"
+        class="kiosk-clock"
+        :class="{ pressing }"
+        aria-label="Uhrzeit (3 Sekunden halten zum Abmelden)"
+        data-testid="kiosk-clock"
+        @pointerdown="pressStart"
+        @pointerup="pressEnd"
+        @pointerleave="pressEnd"
+        @pointercancel="pressEnd"
+        @contextmenu.prevent
+      >
+        {{ clockText }}
+      </button>
+      <div class="kiosk-mid">
+        <span class="kiosk-date">{{ kioskDate }} · {{ currentGroupName }}</span>
+        <span v-if="!isToday" class="kiosk-other-day">Anzeige: {{ dateLabel }}</span>
+      </div>
+      <div class="kiosk-count" data-testid="kiosk-count">
+        <strong>{{ presentNow }}</strong>
+        <span>von {{ expectedTotal }} da</span>
+      </div>
+      <Button
+        icon="pi pi-exclamation-triangle"
+        label="Evakuierung"
+        severity="danger"
+        class="kiosk-evac"
+        data-testid="att-evacuation"
+        @click="router.push({ name: 'attendance-evacuation' })"
+      />
+    </header>
+    <div v-if="!kiosk" class="bar">
       <div class="date-nav">
         <button
           type="button"
@@ -248,6 +361,9 @@ function actionLabel(c: AttendanceChild): string {
         />
       </div>
     </div>
+    <p v-if="kiosk && defaultGroupName" class="kiosk-hint">
+      Springt nach 5 Minuten zurück auf heute und {{ defaultGroupName }}
+    </p>
 
     <div v-if="multiGroup" class="groups" role="tablist" aria-label="Gruppe">
       <button
@@ -265,6 +381,11 @@ function actionLabel(c: AttendanceChild): string {
       <button type="button" role="tab" :aria-selected="!groupId" :class="{ on: !groupId }" @click="groupId = 0">
         Alle Gruppen
       </button>
+    </div>
+
+    <div v-if="kiosk && isToday && reported.length" class="reported" data-testid="kiosk-reported">
+      <strong>Heute gemeldet</strong>
+      <span v-for="r in reported" :key="r.id" class="reported-item">{{ r.text }}</span>
     </div>
 
     <div class="filters" role="tablist" aria-label="Filter">
@@ -330,6 +451,8 @@ function actionLabel(c: AttendanceChild): string {
       <button type="button" @click="doUndo">Rückgängig</button>
     </div>
 
+    <p v-if="kiosk" class="kiosk-foot">Abmelden: Uhrzeit 3 Sekunden gedrückt halten</p>
+
     <ChildSheet
       v-model:visible="sheetOpen"
       :child="sheetChild"
@@ -346,6 +469,102 @@ function actionLabel(c: AttendanceChild): string {
   max-width: 1200px;
   margin: 0 auto;
   padding-bottom: 4.5rem;
+}
+.att--kiosk {
+  max-width: none;
+  padding: 0 1rem 4.5rem;
+}
+.kiosk-head {
+  display: flex;
+  align-items: center;
+  gap: 1.25rem;
+  margin: 0 -1rem 0.9rem;
+  padding: 0.9rem 1.25rem;
+  background: #0f172a;
+  color: #f8fafc;
+  position: sticky;
+  top: 0;
+  z-index: 20;
+}
+.kiosk-clock {
+  border: none;
+  background: none;
+  color: #fff;
+  font: inherit;
+  font-size: 2.4rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+  padding: 0.1rem 0.4rem;
+  border-radius: 10px;
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+  transition: background 3s linear;
+}
+.kiosk-clock.pressing {
+  background: #b91c1c;
+}
+.kiosk-mid {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.kiosk-date {
+  font-size: 1.05rem;
+  color: #cbd5e1;
+}
+.kiosk-other-day {
+  font-size: 0.85rem;
+  color: #fbbf24;
+}
+.kiosk-count {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+}
+.kiosk-count strong {
+  font-size: 2rem;
+}
+.kiosk-count span {
+  color: #cbd5e1;
+}
+.kiosk-hint {
+  margin: -0.2rem 0 0.6rem;
+  font-size: 0.8rem;
+  color: #94a3b8;
+}
+.reported {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 1rem;
+  background: #fffbeb;
+  border: 1px solid #f59e0b;
+  color: #92400e;
+  border-radius: 12px;
+  padding: 0.6rem 0.9rem;
+  margin-bottom: 0.8rem;
+}
+.reported-item {
+  font-size: 0.92rem;
+}
+.kiosk-foot {
+  text-align: center;
+  color: #94a3b8;
+  font-size: 0.8rem;
+  margin: 1.5rem 0 0;
+}
+@media (max-width: 640px) {
+  .kiosk-head {
+    flex-wrap: wrap;
+    gap: 0.5rem 1rem;
+  }
+  .kiosk-clock {
+    font-size: 1.8rem;
+  }
 }
 .bar {
   display: flex;
@@ -584,7 +803,7 @@ function actionLabel(c: AttendanceChild): string {
 .undo {
   position: fixed;
   left: 50%;
-  bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
+  bottom: calc(1rem + var(--bottom-nav-h, 0px) + env(safe-area-inset-bottom, 0px));
   transform: translateX(-50%);
   background: #0f172a;
   color: #f8fafc;

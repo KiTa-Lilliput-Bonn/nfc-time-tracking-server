@@ -50,7 +50,8 @@ test('child sick days: Leitung sets children, employee reports, counter after ap
   const [from, to] = septemberTueWed(year)
 
   // Leitung: 2 Kinder unter 12 eintragen.
-  await useSession(page, admin, `/employees/${emp.user.id}`)
+  // Kinderkranktage stehen bei der Person unter „Einstellungen“.
+  await useSession(page, admin, `/employees/${emp.user.id}?tab=settings`)
   const card = page.getByTestId('employee-child-sick')
   await expect(card).toContainText(`Kinderkrankentage ${year}`)
   await expect(card).toContainText('Noch keine Angaben zu Kindern')
@@ -74,6 +75,7 @@ test('child sick days: Leitung sets children, employee reports, counter after ap
 
   // Leitung genehmigt.
   await useSession(page, admin, '/requests')
+  await page.getByTestId('request-list-item').filter({ hasText: displayName }).click()
   const req = page.getByTestId('leitung-request').filter({ hasText: displayName })
   await expect(req).toContainText('Kind krank')
   await expect(req.getByTestId('request-child-sick')).toContainText(`bisher 0 von ${ent}`)

@@ -18,4 +18,16 @@ body,
   margin: 0;
   min-height: 100vh;
 }
+/* Ohne eigene Schrift zeigen Browser Times (Serifen). Systemschrift ist ruhiger und gut lesbar. */
+body {
+  font-family: Inter, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  color: #0f172a;
+  -webkit-font-smoothing: antialiased;
+}
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+}
 </style>

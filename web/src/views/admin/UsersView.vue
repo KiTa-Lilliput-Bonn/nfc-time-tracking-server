@@ -230,7 +230,7 @@ const selfId = () => auth.user?.id
 <template>
   <div class="page">
     <Card>
-      <template #title>Benutzer (Admin)</template>
+      <template #title>Benutzer</template>
       <template #content>
         <div class="toolbar">
           <Button label="Benutzer anlegen" icon="pi pi-plus" @click="openCreate" />

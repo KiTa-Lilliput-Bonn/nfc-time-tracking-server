@@ -357,8 +357,10 @@ func (h *MeHandler) Schedule(w http.ResponseWriter, r *http.Request) {
 	if teamMeetings == nil {
 		teamMeetings = []model.TeamMeeting{}
 	}
+	colleagues, holidays, closures := h.scheduleContext(r.Context(), uid, from, to)
 	response.JSON(w, http.StatusOK, map[string]interface{}{
 		"from": from, "to": to, "schedules": list, "team_meetings": teamMeetings,
+		"colleagues": colleagues, "holidays": holidays, "closures": closures,
 	})
 }
 

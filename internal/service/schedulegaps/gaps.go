@@ -75,54 +75,11 @@ func Build(ctx context.Context, d Deps, now time.Time) (Result, error) {
 		}
 		fromStr := startDay.Format("2006-01-02")
 
-		schedules, err := d.Schedules.ListByUserDateRange(ctx, u.ID, fromStr, yesterdayStr)
+		userItems, err := ForUser(ctx, d, u, fromStr, yesterdayStr)
 		if err != nil {
 			return Result{}, err
 		}
-		absences, err := d.Absences.ListByUserDateRange(ctx, u.ID, fromStr, yesterdayStr)
-		if err != nil {
-			return Result{}, err
-		}
-		wps, err := d.WorkPeriods.ListByUserDateRange(ctx, u.ID, fromStr, yesterdayStr)
-		if err != nil {
-			return Result{}, err
-		}
-
-		absByDate := absenceByDate(absences)
-		wpByDate := workPeriodsByDate(wps)
-
-		for _, sch := range schedules {
-			ds := normDate(sch.ScheduleDate)
-			if ds > yesterdayStr {
-				continue
-			}
-			if ds < fromStr {
-				continue
-			}
-			if !hasPlannedShift(sch.ShiftStart, sch.ShiftEnd) {
-				continue
-			}
-			if isBlockingAbsence(absByDate[ds]) {
-				continue
-			}
-			if hasNonBreakWork(wpByDate[ds]) {
-				continue
-			}
-			dt, err := time.ParseInLocation("2006-01-02", ds, loc)
-			if err != nil {
-				continue
-			}
-			isoY, isoW := dt.ISOWeek()
-			items = append(items, Item{
-				UserID:       u.ID,
-				DisplayName:  u.DisplayName,
-				ScheduleDate: ds,
-				ShiftStart:   strings.TrimSpace(sch.ShiftStart),
-				ShiftEnd:     strings.TrimSpace(sch.ShiftEnd),
-				ISOWeekYear:  isoY,
-				ISOWeek:      isoW,
-			})
-		}
+		items = append(items, userItems...)
 	}
 
 	sort.Slice(items, func(i, j int) bool {
@@ -143,6 +100,65 @@ func Build(ctx context.Context, d Deps, now time.Time) (Result, error) {
 		Count:   len(items),
 		Items:   items,
 	}, nil
+}
+
+// ForUser lists gap days of one user between fromStr and toStr (inclusive, YYYY-MM-DD).
+func ForUser(ctx context.Context, d Deps, u model.User, fromStr, toStr string) ([]Item, error) {
+	loc := time.Local
+	schedules, err := d.Schedules.ListByUserDateRange(ctx, u.ID, fromStr, toStr)
+	if err != nil {
+		return nil, err
+	}
+	absences, err := d.Absences.ListByUserDateRange(ctx, u.ID, fromStr, toStr)
+	if err != nil {
+		return nil, err
+	}
+	wps, err := d.WorkPeriods.ListByUserDateRange(ctx, u.ID, fromStr, toStr)
+	if err != nil {
+		return nil, err
+	}
+	absByDate := absenceByDate(absences)
+	wpByDate := workPeriodsByDate(wps)
+	var items []Item
+	for _, sch := range schedules {
+		ds := normDate(sch.ScheduleDate)
+		if ds > toStr || ds < fromStr {
+			continue
+		}
+		if !hasPlannedShift(sch.ShiftStart, sch.ShiftEnd) {
+			continue
+		}
+		if isBlockingAbsence(absByDate[ds]) {
+			continue
+		}
+		if hasNonBreakWork(wpByDate[ds]) {
+			continue
+		}
+		dt, err := time.ParseInLocation("2006-01-02", ds, loc)
+		if err != nil {
+			continue
+		}
+		isoY, isoW := dt.ISOWeek()
+		items = append(items, Item{
+			UserID:       u.ID,
+			DisplayName:  u.DisplayName,
+			ScheduleDate: ds,
+			ShiftStart:   strings.TrimSpace(sch.ShiftStart),
+			ShiftEnd:     strings.TrimSpace(sch.ShiftEnd),
+			ISOWeekYear:  isoY,
+			ISOWeek:      isoW,
+		})
+	}
+	return items, nil
+}
+
+// RangeStart is the first day gaps are counted for a user (earliest weekly-hours valid_from, else 1 Jan).
+func RangeStart(ctx context.Context, d Deps, userID int, yesterday time.Time) (time.Time, error) {
+	whRows, err := d.WeeklyHours.ListByUser(ctx, userID)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return userHoursRangeStart(whRows, yesterday, time.Local), nil
 }
 
 func hasPlannedShift(shiftStart, shiftEnd string) bool {
