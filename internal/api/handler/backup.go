@@ -214,6 +214,8 @@ func (h *BackupHandler) PostRunNow(w http.ResponseWriter, r *http.Request) {
 		response.Error(w, http.StatusBadRequest, "backup is disabled")
 		return
 	}
+	// Der Server begrenzt Antworten sonst auf wenige Minuten; ein großes Backup darf länger dauern.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(50 * time.Minute))
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Minute)
 	defer cancel()
 	if err := h.Backup.Run(ctx); err != nil {

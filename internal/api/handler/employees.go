@@ -199,7 +199,7 @@ func (h *EmployeeHandler) Patch(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *EmployeeHandler) ResetPassword(w http.ResponseWriter, r *http.Request) {
-	id, ok := h.parseEmployeeIDForWrite(w, r)
+	id, ok := h.parseEmployeeIDForCredentials(w, r)
 	if !ok {
 		return
 	}
@@ -230,7 +230,7 @@ func (h *EmployeeHandler) ResetPassword(w http.ResponseWriter, r *http.Request) 
 // UnlinkSSO löst die Verknüpfung mit dem SSO-Konto. Beim nächsten SSO-Login wird
 // (bei auto_link) erneut über den Benutzernamen verknüpft.
 func (h *EmployeeHandler) UnlinkSSO(w http.ResponseWriter, r *http.Request) {
-	id, ok := h.parseEmployeeIDForWrite(w, r)
+	id, ok := h.parseEmployeeIDForCredentials(w, r)
 	if !ok {
 		return
 	}
@@ -1384,6 +1384,26 @@ func (h *EmployeeHandler) parseEmployeeIDForWrite(w http.ResponseWriter, r *http
 	}
 	if !model.ActorMayManageUser(middleware.Role(r), u) {
 		response.Error(w, http.StatusForbidden, "forbidden")
+		return 0, false
+	}
+	return id, true
+}
+
+// parseEmployeeIDForCredentials wie parseEmployeeIDForWrite, aber für Passwort-Reset und SSO-Trennung
+// (Leitungskonten nur durch Superadmins, siehe model.ActorMayResetCredentials).
+func (h *EmployeeHandler) parseEmployeeIDForCredentials(w http.ResponseWriter, r *http.Request) (int, bool) {
+	id, err := strconv.Atoi(chi.URLParam(r, "id"))
+	if err != nil {
+		response.Error(w, http.StatusBadRequest, "invalid id")
+		return 0, false
+	}
+	u, err := h.Users.GetByID(r.Context(), id)
+	if err != nil {
+		response.Error(w, http.StatusNotFound, "not found")
+		return 0, false
+	}
+	if !model.ActorMayResetCredentials(middleware.Role(r), middleware.UserID(r), u) {
+		response.Error(w, http.StatusForbidden, "Leitungskonten kann nur ein Superadmin zurücksetzen")
 		return 0, false
 	}
 	return id, true

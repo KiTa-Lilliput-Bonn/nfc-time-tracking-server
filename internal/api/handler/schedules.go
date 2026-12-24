@@ -541,8 +541,12 @@ func (h *ScheduleHandler) ExportExcel(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(buf)
 }
 
+// maxExcelUploadBytes begrenzt den Excel-Upload (Dienstplan-Import).
+const maxExcelUploadBytes = 32 << 20
+
 // ImportExcel erwartet multipart/form-data mit Feld "file" (.xlsx).
 func (h *ScheduleHandler) ImportExcel(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxExcelUploadBytes)
 	if err := r.ParseMultipartForm(32 << 20); err != nil {
 		response.Error(w, http.StatusBadRequest, "multipart form erwartet")
 		return
@@ -588,6 +592,7 @@ func (h *ScheduleHandler) ImportExcel(w http.ResponseWriter, r *http.Request) {
 
 // PreviewExcelImport parst .xlsx und zählt vergangene Inhalte, die beim Import „ab heute“ ausgelassen würden (keine DB-Änderung).
 func (h *ScheduleHandler) PreviewExcelImport(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxExcelUploadBytes)
 	if err := r.ParseMultipartForm(32 << 20); err != nil {
 		response.Error(w, http.StatusBadRequest, "multipart form erwartet")
 		return

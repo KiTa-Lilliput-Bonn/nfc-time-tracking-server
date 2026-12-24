@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -37,7 +38,9 @@ func TestNewRouter_LoginRateLimitedByIP(t *testing.T) {
 	body := `{"username":"nobody","password":"wrong"}`
 	const clientIP = "192.0.2.10"
 	for i := 0; i < loginRateLimitPerMinute; i++ {
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(body))
+		// Wechselnde Namen, damit die Sperre pro Benutzername hier nicht greift.
+		b := fmt.Sprintf(`{"username":"nobody%d","password":"wrong"}`, i)
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(b))
 		req.Header.Set("Content-Type", "application/json")
 		req.RemoteAddr = clientIP + ":5555"
 		rr := httptest.NewRecorder()

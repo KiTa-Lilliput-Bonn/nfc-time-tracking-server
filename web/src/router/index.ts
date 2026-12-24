@@ -235,6 +235,10 @@ router.beforeEach((to) => {
   if (auth.role === 'gruppe') {
     return to.name === 'attendance' || to.name === 'attendance-evacuation' ? true : { name: 'attendance' }
   }
+  // Startpasswort muss erst geändert werden (der Server lässt vorher nichts anderes zu).
+  if (auth.user?.must_change_password && auth.via === 'password' && to.name !== 'change-password') {
+    return { name: 'change-password' }
+  }
   const allowed = to.meta.roles as string[] | undefined
   if (allowed?.length && auth.role && !allowed.includes(auth.role)) {
     return { name: 'dashboard' }
