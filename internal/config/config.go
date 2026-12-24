@@ -22,6 +22,10 @@ type ServerConfig struct {
 	Host string `yaml:"host"`
 	// PairingAdvertiseHost optional LAN hostname/IP for QR pairing URL (field u). Env: NFC_PAIRING_ADVERTISE_HOST.
 	PairingAdvertiseHost string `yaml:"pairing_advertise_host"`
+	// TrustedProxies: IP-Adressen oder Netze (CIDR) von Reverse-Proxys, deren X-Forwarded-For/-Proto
+	// übernommen werden. Leer = Header werden ignoriert, es zählt die Adresse der Verbindung.
+	// Env: NFC_SERVER_TRUSTED_PROXIES (kommagetrennt).
+	TrustedProxies []string `yaml:"trusted_proxies"`
 	TLS  struct {
 		Enabled  bool   `yaml:"enabled"`
 		CertFile string `yaml:"cert_file"`
@@ -118,6 +122,14 @@ func (c *Config) ApplyBootstrapEnv() {
 	}
 	if v := os.Getenv("NFC_PAIRING_ADVERTISE_HOST"); v != "" {
 		c.Server.PairingAdvertiseHost = v
+	}
+	if v := os.Getenv("NFC_SERVER_TRUSTED_PROXIES"); v != "" {
+		c.Server.TrustedProxies = nil
+		for _, p := range strings.Split(v, ",") {
+			if p = strings.TrimSpace(p); p != "" {
+				c.Server.TrustedProxies = append(c.Server.TrustedProxies, p)
+			}
+		}
 	}
 	if v := os.Getenv("NFC_DATABASE_PATH"); v != "" {
 		c.Database.Path = v

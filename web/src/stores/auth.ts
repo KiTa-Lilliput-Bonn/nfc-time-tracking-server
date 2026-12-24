@@ -98,10 +98,15 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function changePassword(currentPassword: string, newPassword: string) {
-    await api.post('/auth/change-password', {
+    const { data } = await api.post<{ token?: string }>('/auth/change-password', {
       current_password: currentPassword,
       new_password: newPassword,
     })
+    // Der Server meldet beim Passwortwechsel alle anderen Geräte ab und schickt für dieses ein neues Token.
+    if (data?.token) {
+      token.value = data.token
+      setStoredToken(data.token)
+    }
     if (user.value) {
       persistUser({ ...user.value, must_change_password: false })
     }

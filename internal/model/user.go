@@ -30,6 +30,8 @@ type User struct {
 	SSOSubject string `json:"-"`
 	// SSOLinked wird beim Laden aus SSOSubject abgeleitet (für die Verwaltung).
 	SSOLinked          bool      `json:"sso_linked"`
+	// SessionVersion: wird bei Passwortwechsel/-reset und SSO-Trennung erhöht; ältere Tokens werden ungültig.
+	SessionVersion int `json:"-"`
 	CreatedAt          time.Time `json:"created_at"`
 	UpdatedAt          time.Time `json:"updated_at"`
 }
@@ -49,6 +51,19 @@ func ActorMayManageUser(actorRole string, target *User) bool {
 	}
 	if target.Role == RoleSuperadmin {
 		return actorRole == string(RoleSuperadmin)
+	}
+	return true
+}
+
+// ActorMayResetCredentials: Passwort zurücksetzen und SSO trennen. Strenger als ActorMayManageUser,
+// weil das neue Passwort eine Anmeldung als diese Person erlaubt: Leitungskonten darf nur ein
+// Superadmin zurücksetzen (oder die Person selbst).
+func ActorMayResetCredentials(actorRole string, actorUserID int, target *User) bool {
+	if !ActorMayManageUser(actorRole, target) {
+		return false
+	}
+	if target.Role == RoleLeitung && actorRole != string(RoleSuperadmin) {
+		return target.ID == actorUserID
 	}
 	return true
 }

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	golog "log"
 	"net/http"
 	"os"
@@ -60,6 +61,10 @@ type Deps struct {
 	ApiPairedClients   store.ApiPairedClientStore
 	ApiPairingSessions store.ApiPairingSessionStore
 	Server             config.ServerConfig
+	// ProxyTrust: eingetragene Reverse-Proxys; nil = Proxy-Header werden ignoriert.
+	ProxyTrust *apimw.ProxyTrust
+	// HealthCheck prüft die Datenbank für /health; nil = nur „läuft“.
+	HealthCheck func(ctx context.Context) error
 
 	Stamps          *stampspoll.Service
 	LanEmployeeSync *lanemployeesync.Service
@@ -75,6 +80,9 @@ const loginRateLimitPerMinute = 20
 // testModeLoginRateLimitPerMinute gilt nur im E2E-Testmodus (NFC_TEST_MODE), in dem die Playwright-Suite
 // sich von einer IP aus viele Male anmeldet.
 const testModeLoginRateLimitPerMinute = 300
+
+// maxJSONBodyBytes begrenzt Anfragen ohne Datei-Upload (Uploads haben eigene Grenzen).
+const maxJSONBodyBytes = 2 << 20
 
 // pairRegisterRateLimitPerMinute begrenzt Pairing-Register-Versuche pro Client-IP.
 const pairRegisterRateLimitPerMinute = 10
@@ -96,12 +104,23 @@ func NewRouter(d Deps) http.Handler {
 
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
-	r.Use(middleware.RealIP)
+	// Client-IP nur über Header eingetragener Proxys (chi's RealIP glaubt jedem Aufrufer).
+	r.Use(apimw.RealIP(d.ProxyTrust))
 	r.Use(middleware.Logger)
 	r.Use(middleware.Recoverer)
+	r.Use(apimw.LimitBody(maxJSONBodyBytes))
 
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Get("/health", func(w http.ResponseWriter, r *http.Request) {
+			if d.HealthCheck != nil {
+				ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+				defer cancel()
+				if err := d.HealthCheck(ctx); err != nil {
+					golog.Printf("health: %v", err)
+					response.JSON(w, http.StatusServiceUnavailable, map[string]string{"status": "database unavailable"})
+					return
+				}
+			}
 			response.JSON(w, http.StatusOK, map[string]string{"status": "ok"})
 		})
 
@@ -120,7 +139,10 @@ func NewRouter(d Deps) http.Handler {
 			r.Get("/device/v1/stamps", dsh.Stamps)
 		})
 
-		ah := &handler.AuthHandler{Users: d.UserStore, Auth: d.Auth, GroupAccounts: d.Attendance, Groups: d.GroupStore}
+		ah := &handler.AuthHandler{
+			Users: d.UserStore, Auth: d.Auth, GroupAccounts: d.Attendance, Groups: d.GroupStore,
+			Guard: authsvc.NewLoginGuard(), Audit: d.Audit,
+		}
 		if d.OIDC != nil {
 			ah.PasswordLogin = d.OIDC.Config().PasswordLogin
 		}
