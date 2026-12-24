@@ -12,15 +12,17 @@ import (
 
 	"nfc-time-tracking-server/internal/api/handler"
 	apimw "nfc-time-tracking-server/internal/api/middleware"
+	"nfc-time-tracking-server/internal/audit"
 	"nfc-time-tracking-server/internal/model"
 	authsvc "nfc-time-tracking-server/internal/service/auth"
 	"nfc-time-tracking-server/internal/store/sqlite"
 )
 
 type hardeningEnv struct {
-	h     http.Handler
-	users *sqlite.UserStore
-	auth  *authsvc.Service
+	h      http.Handler
+	users  *sqlite.UserStore
+	auth   *authsvc.Service
+	audits *sqlite.AuditStore
 }
 
 func newHardeningEnv(t *testing.T, trusted ...string) *hardeningEnv {
@@ -37,8 +39,12 @@ func newHardeningEnv(t *testing.T, trusted ...string) *hardeningEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := NewRouter(Deps{UserStore: users, GroupStore: sqlite.NewGroupStore(db), Auth: auth, ProxyTrust: pt})
-	return &hardeningEnv{h: WithSecurityHeaders(h, pt), users: users, auth: auth}
+	audits := sqlite.NewAuditStore(db)
+	h := NewRouter(Deps{
+		UserStore: users, GroupStore: sqlite.NewGroupStore(db), Auth: auth, ProxyTrust: pt,
+		Audit: &audit.Logger{Store: audits}, AuditStore: audits,
+	})
+	return &hardeningEnv{h: WithSecurityHeaders(h, pt), users: users, auth: auth, audits: audits}
 }
 
 func (e *hardeningEnv) addUser(t *testing.T, username, password string, role model.Role, mustChange bool) *model.User {
@@ -311,5 +317,28 @@ func TestRefresh_LimitedToMaxSessionAge(t *testing.T) {
 	})
 	if rr := e.do(http.MethodPost, "/api/v1/auth/refresh", "", old, "", nil); rr.Code != http.StatusUnauthorized {
 		t.Fatalf("old session refresh: want 401, got %d", rr.Code)
+	}
+}
+
+func TestLoginEventsAreAudited(t *testing.T) {
+	e := newHardeningEnv(t)
+	e.addUser(t, "emil", "emil-passwort", model.RoleUser, false)
+	e.do(http.MethodPost, "/api/v1/auth/login", `{"username":"emil","password":"falsch"}`, "", "198.51.100.7:1", nil)
+	e.login(t, "emil", "emil-passwort")
+	events, err := e.audits.List(context.Background(), audit.ListFilter{EntityType: audit.EntityLogin, Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var failed, ok bool
+	for _, ev := range events {
+		if strings.Contains(ev.Summary, `"result":"failed"`) && strings.Contains(ev.Summary, "198.51.100.7") {
+			failed = true
+		}
+		if strings.Contains(ev.Summary, `"result":"ok"`) {
+			ok = true
+		}
+	}
+	if !failed || !ok {
+		t.Fatalf("login events not stored (failed=%v ok=%v): %+v", failed, ok, events)
 	}
 }

@@ -124,9 +124,9 @@ func (h *OIDCHandler) Callback(w http.ResponseWriter, r *http.Request) {
 	if h.Audit != nil {
 		uid := u.ID
 		h.Audit.Log(r.Context(), audit.Entry{
-			ActorUserID: &uid, ActorRole: string(u.Role), Action: audit.ActionLogin,
+			ActorUserID: &uid, ActorRole: string(u.Role), Action: audit.ActionCreate,
 			EntityType: audit.EntityLogin, EntityID: auditID(u.ID), TargetUserID: &uid,
-			Summary: audit.JSONSummary(map[string]any{"username": u.Username, "ip": r.RemoteAddr, "method": authsvc.LoginMethodSSO}),
+			Summary: audit.JSONSummary(map[string]any{"result": audit.LoginOK, "username": u.Username, "ip": r.RemoteAddr, "method": authsvc.LoginMethodSSO}),
 		})
 	}
 	frag := url.Values{}

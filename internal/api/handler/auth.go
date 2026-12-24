@@ -31,16 +31,16 @@ type AuthHandler struct {
 }
 
 // auditLogin schreibt ein Anmelde-Ereignis (mit Client-IP, wie sie die Proxy-Prüfung ermittelt hat).
-func (h *AuthHandler) auditLogin(r *http.Request, action, username string, userID int, role, method string) {
+func (h *AuthHandler) auditLogin(r *http.Request, result, username string, userID int, role, method string) {
 	if h.Audit == nil {
 		return
 	}
 	e := audit.Entry{
 		ActorRole:  role,
-		Action:     action,
+		Action:     audit.ActionCreate,
 		EntityType: audit.EntityLogin,
 		Summary: audit.JSONSummary(map[string]any{
-			"username": username, "ip": r.RemoteAddr, "method": method,
+			"result": result, "username": username, "ip": r.RemoteAddr, "method": method,
 		}),
 	}
 	if e.ActorRole == "" {
@@ -57,11 +57,11 @@ func (h *AuthHandler) auditLogin(r *http.Request, action, username string, userI
 
 // loginFailed zählt einen Fehlversuch und protokolliert ihn.
 func (h *AuthHandler) loginFailed(r *http.Request, username string, userID int, role string) {
-	h.auditLogin(r, audit.ActionLoginFailed, username, userID, role, authsvc.LoginMethodPassword)
+	h.auditLogin(r, audit.LoginFailed, username, userID, role, authsvc.LoginMethodPassword)
 	if h.Guard.Fail(username) {
 		log.Printf("auth: Benutzername %q nach %d Fehlversuchen für %s gesperrt (zuletzt von %s)",
 			username, authsvc.LockoutMaxFailures, authsvc.LockoutDuration, r.RemoteAddr)
-		h.auditLogin(r, audit.ActionLoginLocked, username, userID, role, authsvc.LoginMethodPassword)
+		h.auditLogin(r, audit.LoginLocked, username, userID, role, authsvc.LoginMethodPassword)
 	}
 }
 
@@ -135,7 +135,7 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.Guard.Success(body.Username)
-	h.auditLogin(r, audit.ActionLogin, u.Username, u.ID, string(u.Role), authsvc.LoginMethodPassword)
+	h.auditLogin(r, audit.LoginOK, u.Username, u.ID, string(u.Role), authsvc.LoginMethodPassword)
 	token, err := h.Auth.IssueUserToken(authsvc.TokenParams{
 		UserID: u.ID, Username: u.Username, Role: string(u.Role),
 		SessionVersion: u.SessionVersion, LoginMethod: authsvc.LoginMethodPassword,

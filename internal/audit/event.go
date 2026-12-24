@@ -6,10 +6,6 @@ const (
 	ActionCreate = "create"
 	ActionUpdate = "update"
 	ActionDelete = "delete"
-	// Anmeldung: erfolgreich, fehlgeschlagen, Konto wegen Fehlversuchen gesperrt.
-	ActionLogin       = "login"
-	ActionLoginFailed = "login_failed"
-	ActionLoginLocked = "login_locked"
 )
 
 // Entity types for audit summaries.
@@ -50,7 +46,16 @@ const (
 	EntityGroupAccount         = "group_account"
 	EntityChildRetention       = "child_retention"
 	EntityChildSick            = "child_sick"
-	EntityLogin                = "login"
+	// EntityLogin: Anmelde-Ereignis (Action "create"); Summary-Feld "result" ist LoginOK, LoginFailed oder LoginLocked.
+	EntityLogin = "login"
+)
+
+// Ergebnisse eines Anmelde-Ereignisses (Summary "result"). Die Tabelle erlaubt nur
+// create/update/delete als Action, daher steht das Ergebnis in der Summary.
+const (
+	LoginOK     = "ok"
+	LoginFailed = "failed"
+	LoginLocked = "locked"
 )
 
 // Event is a persisted audit log row.
