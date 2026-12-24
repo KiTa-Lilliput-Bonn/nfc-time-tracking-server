@@ -1,6 +1,6 @@
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test'
 
-import { apiLogin, authHeaders, loginAsAdmin } from './helpers/auth'
+import { apiLogin, authHeaders, loginAsAdmin, tokenAfterRequiredPasswordChange } from './helpers/auth'
 import { E2E_GAP_DATE, E2E_WORK_DATE } from './helpers/dates'
 import { seedEmployee, seedScheduleShift, seedWeeklyHours } from './helpers/seed'
 import { selectPrimeOption, uniqueLabel } from './helpers/ui'
@@ -20,7 +20,8 @@ async function employeeSession(request: APIRequestContext, adminToken: string, d
   const { temporary_password } = (await res.json()) as { temporary_password: string }
   const login = await request.post('/api/v1/auth/login', { data: { username, password: temporary_password } })
   const body = (await login.json()) as Session
-  return { token: body.token, user: { ...body.user, must_change_password: false } }
+  const token = await tokenAfterRequiredPasswordChange(request, body, temporary_password)
+  return { token, user: { ...body.user, must_change_password: false } }
 }
 
 async function useSession(page: Page, s: Session, path: string) {
@@ -37,6 +38,10 @@ test('Leitung trägt über den Knopf im Kopf eine Krankmeldung ein', async ({ pa
   const name = uniqueLabel('E2E Krankknopf')
   const emp = await seedEmployee(request, token, { username: `e2e.qs.${Date.now()}`, display_name: name })
 
+  // Fester Werktag ohne Feiertag: der Dialog schlägt „heute“ vor, und an Wochenenden/Feiertagen
+  // (z. B. Heiligabend) gäbe es nichts einzutragen.
+  const day = '2026-12-01'
+  await page.clock.install({ time: new Date(`${day}T09:00:00`) })
   await loginAsAdmin(page)
   await page.goto('/reports')
   await page.getByTestId('quick-sick-open').click()
@@ -48,12 +53,10 @@ test('Leitung trägt über den Knopf im Kopf eine Krankmeldung ein', async ({ pa
 
   const res = await request.get(`/api/v1/employees/${emp.id}/absences`, {
     headers: authHeaders(token),
-    params: { from: E2E_WORK_DATE, to: E2E_WORK_DATE },
+    params: { from: day, to: day },
   })
   const absences = ((await res.json()) as { absences: { absence_type: string }[] | null }).absences ?? []
-  // Am Wochenende gibt es keinen Arbeitstag; dann bleibt die Liste leer.
-  const dow = new Date(`${E2E_WORK_DATE}T12:00:00`).getDay()
-  if (dow !== 0 && dow !== 6) expect(absences.map((a) => a.absence_type)).toEqual(['sick'])
+  expect(absences.map((a) => a.absence_type)).toEqual(['sick'])
 })
 
 test('Leitung: Bereiche mit Reitern statt langer Liste', async ({ page }) => {
