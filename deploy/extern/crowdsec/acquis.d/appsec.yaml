@@ -1,0 +1,6 @@
+# AppSec: Caddy schickt jede Anfrage zur Prüfung hierher (virtuelle Patches)
+appsec_config: crowdsecurity/virtual-patching
+labels:
+  type: appsec
+listen_addr: 0.0.0.0:7422
+source: appsec

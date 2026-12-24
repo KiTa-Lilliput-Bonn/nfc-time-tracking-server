@@ -1,0 +1,86 @@
+# Caddy für die Zeiterfassung (Anleitung: docs/extern-erreichbar.md)
+# Domains und Schlüssel kommen aus der .env (über docker-compose.yml).
+{
+	email {$ACME_EMAIL}
+
+	# Nur HTTP/1.1 und HTTP/2: dann reicht TCP 80/443 in der Fritzbox.
+	servers {
+		protocols h1 h2
+	}
+
+	crowdsec {
+		api_url http://172.30.80.12:8080
+		api_key {$CROWDSEC_BOUNCER_KEY}
+		ticker_interval 15s
+		appsec_url http://172.30.80.12:7422
+		# Ist AppSec kurz weg (z. B. Update), Anfragen trotzdem durchlassen;
+		# die IP-Sperren gelten weiter.
+		appsec_fail_open
+	}
+
+	order crowdsec first
+	order appsec after crowdsec
+}
+
+(schutz) {
+	crowdsec
+	appsec
+
+	# Zugriffslog für CrowdSec
+	log {
+		output file /var/log/caddy/access.log {
+			roll_size 20MiB
+			roll_keep 5
+		}
+		format json
+	}
+
+	header -Server
+	encode zstd gzip
+}
+
+{$APP_DOMAIN} {
+	import schutz
+
+	# Nur aus dem Kita-Netz: Schnittstelle der Stempelgeräte/Android-App und
+	# Anmeldung mit Passwort. Von außen geht nur die Anmeldung über SSO.
+	@nurKitaNetz {
+		not remote_ip private_ranges
+		path /api/v1/device/*
+	}
+	@passwortLogin {
+		not remote_ip private_ranges
+		method POST
+		path /api/v1/auth/login
+	}
+	handle @nurKitaNetz {
+		respond 404
+	}
+	handle @passwortLogin {
+		header Content-Type "application/json; charset=utf-8"
+		respond `{"error":"Anmeldung mit Passwort ist nur im Kita-Netz möglich. Bitte über SSO anmelden."}` 403
+	}
+
+	handle {
+		# setzt X-Forwarded-For/-Proto/-Host selbst und verwirft vom Client
+		# mitgeschickte Werte
+		reverse_proxy 172.30.80.10:8080
+	}
+}
+
+{$AUTH_DOMAIN} {
+	import schutz
+
+	# Ersteinrichtung (erstes Admin-Konto) nur aus dem Kita-Netz
+	@setup {
+		not remote_ip private_ranges
+		path /signup/setup* /api/signup/setup*
+	}
+	handle @setup {
+		respond "Die Ersteinrichtung ist nur im Kita-Netz möglich." 403
+	}
+
+	handle {
+		reverse_proxy 172.30.80.11:1411
+	}
+}
