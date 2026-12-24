@@ -165,23 +165,27 @@ func TestProxyTrust_ClientIP(t *testing.T) {
 	}
 }
 
-func TestLoginLockoutPerUsername(t *testing.T) {
+func TestLoginLockout_PerUsernameAndIP(t *testing.T) {
 	e := newHardeningEnv(t)
 	e.addUser(t, "anna", "richtig-geheim", model.RoleUser, false)
+	const attacker = "198.51.100.66:1"
 	for i := 0; i < authsvc.LockoutMaxFailures; i++ {
-		// Wechselnde IPs: die Sperre gilt pro Benutzername.
-		rr := e.do(http.MethodPost, "/api/v1/auth/login", `{"username":"anna","password":"falsch"}`, "",
-			fmt.Sprintf("198.51.100.%d:1", i+1), nil)
+		rr := e.do(http.MethodPost, "/api/v1/auth/login", `{"username":"anna","password":"falsch"}`, "", attacker, nil)
 		if rr.Code != http.StatusUnauthorized {
 			t.Fatalf("attempt %d: want 401, got %d", i+1, rr.Code)
 		}
 	}
-	rr := e.do(http.MethodPost, "/api/v1/auth/login", `{"username":"Anna","password":"richtig-geheim"}`, "", "198.51.100.200:1", nil)
+	rr := e.do(http.MethodPost, "/api/v1/auth/login", `{"username":"Anna","password":"richtig-geheim"}`, "", attacker, nil)
 	if rr.Code != http.StatusTooManyRequests {
-		t.Fatalf("locked account: want 429, got %d %s", rr.Code, rr.Body.String())
+		t.Fatalf("same IP after lockout: want 429, got %d %s", rr.Code, rr.Body.String())
 	}
 	if rr.Header().Get("Retry-After") == "" {
 		t.Error("missing Retry-After")
+	}
+	// Die echte Person an ihrem eigenen Gerät ist nicht ausgesperrt.
+	rr = e.do(http.MethodPost, "/api/v1/auth/login", `{"username":"anna","password":"richtig-geheim"}`, "", "192.0.2.80:1", nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("other IP: want 200, got %d %s", rr.Code, rr.Body.String())
 	}
 }
 

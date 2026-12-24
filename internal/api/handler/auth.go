@@ -58,16 +58,24 @@ func (h *AuthHandler) auditLogin(r *http.Request, result, username string, userI
 // loginFailed zählt einen Fehlversuch und protokolliert ihn.
 func (h *AuthHandler) loginFailed(r *http.Request, username string, userID int, role string) {
 	h.auditLogin(r, audit.LoginFailed, username, userID, role, authsvc.LoginMethodPassword)
-	if h.Guard.Fail(username) {
-		log.Printf("auth: Benutzername %q nach %d Fehlversuchen für %s gesperrt (zuletzt von %s)",
-			username, authsvc.LockoutMaxFailures, authsvc.LockoutDuration, r.RemoteAddr)
+	if h.Guard.Fail(username, r.RemoteAddr) {
+		log.Printf("auth: Benutzername %q von %s nach %d Fehlversuchen für %s gesperrt",
+			username, r.RemoteAddr, authsvc.LockoutMaxFailures, authsvc.LockoutDuration)
 		h.auditLogin(r, audit.LoginLocked, username, userID, role, authsvc.LoginMethodPassword)
 	}
 }
 
-// rejectIfLocked antwortet mit 429, solange der Benutzername gesperrt ist.
-func (h *AuthHandler) rejectIfLocked(w http.ResponseWriter, username string) bool {
-	locked, d := h.Guard.Locked(username)
+// rejectIfLocked antwortet mit 429, solange Benutzername + Client-IP gesperrt sind. Andernfalls
+// wartet es die kontoweite Verzögerung ab (viele Fehlversuche von verschiedenen IPs).
+func (h *AuthHandler) rejectIfLocked(w http.ResponseWriter, r *http.Request, username string) bool {
+	if d := h.Guard.Delay(username); d > 0 {
+		select {
+		case <-time.After(d):
+		case <-r.Context().Done():
+			return true
+		}
+	}
+	locked, d := h.Guard.Locked(username, r.RemoteAddr)
 	if !locked {
 		return false
 	}
@@ -108,7 +116,7 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		response.Error(w, http.StatusBadRequest, "invalid json")
 		return
 	}
-	if h.rejectIfLocked(w, body.Username) {
+	if h.rejectIfLocked(w, r, body.Username) {
 		return
 	}
 	u, err := h.Users.GetByUsername(r.Context(), body.Username)
@@ -134,7 +142,7 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		response.Error(w, http.StatusForbidden, "password login disabled")
 		return
 	}
-	h.Guard.Success(body.Username)
+	h.Guard.Success(body.Username, r.RemoteAddr)
 	h.auditLogin(r, audit.LoginOK, u.Username, u.ID, string(u.Role), authsvc.LoginMethodPassword)
 	token, err := h.Auth.IssueUserToken(authsvc.TokenParams{
 		UserID: u.ID, Username: u.Username, Role: string(u.Role),
@@ -169,7 +177,7 @@ func (h *AuthHandler) loginGroupAccount(w http.ResponseWriter, r *http.Request, 
 		response.Error(w, http.StatusUnauthorized, "invalid credentials")
 		return
 	}
-	h.Guard.Success(ga.Username)
+	h.Guard.Success(ga.Username, r.RemoteAddr)
 	pub, err := h.groupAccountPublic(r, ga)
 	if err != nil {
 		response.Error(w, http.StatusUnauthorized, "invalid credentials")
@@ -260,7 +268,7 @@ func (h *AuthHandler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		response.Error(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
-	if h.rejectIfLocked(w, u.Username) {
+	if h.rejectIfLocked(w, r, u.Username) {
 		return
 	}
 	if !h.Auth.CheckPassword(body.CurrentPassword, u.PasswordHash) {
@@ -277,7 +285,7 @@ func (h *AuthHandler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		response.Error(w, http.StatusInternalServerError, "update failed")
 		return
 	}
-	h.Guard.Success(u.Username)
+	h.Guard.Success(u.Username, r.RemoteAddr)
 	if h.Audit != nil {
 		h.Audit.Log(r.Context(), audit.Entry{
 			ActorUserID: &uid, ActorRole: string(u.Role), Action: audit.ActionUpdate,
