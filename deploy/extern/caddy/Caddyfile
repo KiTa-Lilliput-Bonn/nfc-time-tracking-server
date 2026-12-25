@@ -1,0 +1,67 @@
+# Caddy für die Zeiterfassung (Anleitung: docs/extern-erreichbar.md)
+# Domains kommen aus der .env (über docker-compose.yml).
+{
+	# Zertifikate nur über die HTTP-Prüfung auf Port 80 holen. Port 443 ist
+	# per Deutschland-Filter für ausländische IPs gesperrt, Let's Encrypt
+	# prüft aber auch aus dem Ausland, deshalb keine TLS-ALPN-Prüfung.
+	cert_issuer acme {
+		email {$ACME_EMAIL}
+		disable_tlsalpn_challenge
+	}
+
+	# Nur HTTP/1.1 und HTTP/2: dann reicht TCP 80/443 in der Fritzbox.
+	servers {
+		protocols h1 h2
+	}
+}
+
+(basis) {
+	header -Server
+	encode zstd gzip
+}
+
+{$APP_DOMAIN} {
+	import basis
+
+	# Nur aus dem Kita-Netz: Schnittstelle der Stempelgeräte/Android-App und
+	# Anmeldung mit Passwort. Von außen geht nur die Anmeldung über SSO.
+	@nurKitaNetz {
+		not remote_ip private_ranges
+		path /api/v1/device/*
+	}
+	@passwortLogin {
+		not remote_ip private_ranges
+		method POST
+		path /api/v1/auth/login
+	}
+	handle @nurKitaNetz {
+		respond 404
+	}
+	handle @passwortLogin {
+		header Content-Type "application/json; charset=utf-8"
+		respond `{"error":"Anmeldung mit Passwort ist nur im Kita-Netz möglich. Bitte über SSO anmelden."}` 403
+	}
+
+	handle {
+		# setzt X-Forwarded-For/-Proto/-Host selbst und verwirft vom Client
+		# mitgeschickte Werte
+		reverse_proxy 172.30.80.10:8080
+	}
+}
+
+{$AUTH_DOMAIN} {
+	import basis
+
+	# Ersteinrichtung (erstes Admin-Konto) nur aus dem Kita-Netz
+	@setup {
+		not remote_ip private_ranges
+		path /signup/setup* /api/signup/setup*
+	}
+	handle @setup {
+		respond "Die Ersteinrichtung ist nur im Kita-Netz möglich." 403
+	}
+
+	handle {
+		reverse_proxy 172.30.80.11:1411
+	}
+}

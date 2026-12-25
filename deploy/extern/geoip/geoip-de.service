@@ -1,0 +1,14 @@
+[Unit]
+Description=Deutschland-Filter für HTTPS (nftables)
+Wants=network-online.target
+After=network-online.target nftables.service
+
+[Service]
+Type=oneshot
+# Beim Start zuerst die gespeicherte Liste laden (schnell, ohne Internet),
+# danach aktualisieren.
+ExecStartPre=-/usr/sbin/nft -f /var/lib/geoip-de/geoip-de.nft
+ExecStart=/usr/local/sbin/geoip-de.sh
+
+[Install]
+WantedBy=multi-user.target

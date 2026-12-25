@@ -88,10 +88,19 @@ identity_providers:
 
 In der App: `issuer: "https://auth.example.de"`, `client_id` und das **Klartext**-Secret (nicht den Hash). Neuere Authelia-Versionen liefern den Benutzernamen nur über den Userinfo-Endpunkt; die App fragt ihn dort automatisch ab.
 
+## Pocket ID
+
+Pocket ID meldet nur mit Passkeys an (kein Passwort) und ist schnell eingerichtet. Fertige Konfiguration mit Caddy und Deutschland-Filter für den Zugriff von außen: [`extern-erreichbar.md`](extern-erreichbar.md). Kurzfassung:
+
+1. **OIDC-Clients → Client hinzufügen**: Callback-URL `https://zeit.example.de/api/v1/auth/oidc/callback`, Logout-Callback-URL `https://zeit.example.de/login`, PKCE an, kein öffentlicher Client, Signatur-Algorithmus Standard (RS256).
+2. In der App: `issuer: "https://login.example.de"` (ohne Schrägstrich am Ende), `client_id` und das Client-Geheimnis.
+3. Benutzer in Pocket ID mit **demselben Benutzernamen** wie in der App anlegen und ihnen einen Anmeldecode geben, mit dem sie ihren Passkey anlegen.
+
 ## Reverse Proxy
 
 Für SSO braucht es **kein** Forward-Auth vor der App: Die App fragt den Provider selbst. Der Proxy (Caddy, Traefik, Nginx, Cloudflare Tunnel …) leitet einfach auf den Container weiter.
 
 - Von außen nur die Weboberfläche und `/api/v1/...` freigeben. Die Android-Stempelgeräte sprechen mit dem Server im LAN (`/api/v1/device/...`); diese Pfade müssen nicht von außen erreichbar sein.
 - Wer zusätzlich Forward-Auth (z. B. Authelia oder den Authentik-Outpost) vor die ganze Seite setzt, sollte `/api/v1/device/` davon ausnehmen. Mit bestehender SSO-Sitzung merkt man das zweite Tor nicht.
-- Der Proxy sollte `X-Forwarded-For` setzen, damit das Login-Rate-Limit pro Client-IP greift.
+- Der Proxy sollte `X-Forwarded-For` setzen, und seine Adresse muss in `server.trusted_proxies` bzw. `NFC_SERVER_TRUSTED_PROXIES` stehen, damit das Login-Rate-Limit pro Client-IP greift.
+- Beispiel mit Caddy, das von außen zusätzlich die Passwort-Anmeldung sperrt: [`extern-erreichbar.md`](extern-erreichbar.md).
