@@ -1,46 +1,27 @@
 # Caddy für die Zeiterfassung (Anleitung: docs/extern-erreichbar.md)
-# Domains und Schlüssel kommen aus der .env (über docker-compose.yml).
+# Domains kommen aus der .env (über docker-compose.yml).
 {
-	email {$ACME_EMAIL}
+	# Zertifikate nur über die HTTP-Prüfung auf Port 80 holen. Port 443 ist
+	# per Deutschland-Filter für ausländische IPs gesperrt, Let's Encrypt
+	# prüft aber auch aus dem Ausland, deshalb keine TLS-ALPN-Prüfung.
+	cert_issuer acme {
+		email {$ACME_EMAIL}
+		disable_tlsalpn_challenge
+	}
 
 	# Nur HTTP/1.1 und HTTP/2: dann reicht TCP 80/443 in der Fritzbox.
 	servers {
 		protocols h1 h2
 	}
-
-	crowdsec {
-		api_url http://172.30.80.12:8080
-		api_key {$CROWDSEC_BOUNCER_KEY}
-		ticker_interval 15s
-		appsec_url http://172.30.80.12:7422
-		# Ist AppSec kurz weg (z. B. Update), Anfragen trotzdem durchlassen;
-		# die IP-Sperren gelten weiter.
-		appsec_fail_open
-	}
-
-	order crowdsec first
-	order appsec after crowdsec
 }
 
-(schutz) {
-	crowdsec
-	appsec
-
-	# Zugriffslog für CrowdSec
-	log {
-		output file /var/log/caddy/access.log {
-			roll_size 20MiB
-			roll_keep 5
-		}
-		format json
-	}
-
+(basis) {
 	header -Server
 	encode zstd gzip
 }
 
 {$APP_DOMAIN} {
-	import schutz
+	import basis
 
 	# Nur aus dem Kita-Netz: Schnittstelle der Stempelgeräte/Android-App und
 	# Anmeldung mit Passwort. Von außen geht nur die Anmeldung über SSO.
@@ -69,7 +50,7 @@
 }
 
 {$AUTH_DOMAIN} {
-	import schutz
+	import basis
 
 	# Ersteinrichtung (erstes Admin-Konto) nur aus dem Kita-Netz
 	@setup {

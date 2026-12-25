@@ -44,7 +44,7 @@ Alternativ koennen wichtige Werte auch per Umgebungsvariablen gesetzt werden, z.
 
 Optional per OpenID Connect (`auth.oidc` in `config.yaml` bzw. `NFC_OIDC_*`). Einrichtung, automatische Verknüpfung der Konten und Beispiele für Authentik und Authelia: [`docs/sso.md`](docs/sso.md), Schritt-für-Schritt für Authentik: [`docs/sso-authentik.md`](docs/sso-authentik.md).
 
-Von außen erreichbar mit Pocket ID (Passkeys), Caddy und CrowdSec: [`docs/extern-erreichbar.md`](docs/extern-erreichbar.md), Konfiguration in [`deploy/extern/`](deploy/extern/).
+Von außen erreichbar mit Pocket ID (Passkeys), Caddy und Deutschland-Filter: [`docs/extern-erreichbar.md`](docs/extern-erreichbar.md), Konfiguration in [`deploy/extern/`](deploy/extern/).
 
 ### Docker
 

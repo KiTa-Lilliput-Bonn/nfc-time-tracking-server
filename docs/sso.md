@@ -90,7 +90,7 @@ In der App: `issuer: "https://auth.example.de"`, `client_id` und das **Klartext*
 
 ## Pocket ID
 
-Pocket ID meldet nur mit Passkeys an (kein Passwort) und ist schnell eingerichtet. Fertige Konfiguration mit Caddy und CrowdSec für den Zugriff von außen: [`extern-erreichbar.md`](extern-erreichbar.md). Kurzfassung:
+Pocket ID meldet nur mit Passkeys an (kein Passwort) und ist schnell eingerichtet. Fertige Konfiguration mit Caddy und Deutschland-Filter für den Zugriff von außen: [`extern-erreichbar.md`](extern-erreichbar.md). Kurzfassung:
 
 1. **OIDC-Clients → Client hinzufügen**: Callback-URL `https://zeit.example.de/api/v1/auth/oidc/callback`, Logout-Callback-URL `https://zeit.example.de/login`, PKCE an, kein öffentlicher Client, Signatur-Algorithmus Standard (RS256).
 2. In der App: `issuer: "https://login.example.de"` (ohne Schrägstrich am Ende), `client_id` und das Client-Geheimnis.

@@ -1,9 +1,11 @@
 # Zeiterfassung von außen erreichbar: App + Pocket ID (Passkey-Anmeldung)
-# hinter Caddy (HTTPS mit Let's Encrypt) und CrowdSec (sperrt Angreifer).
+# hinter Caddy (HTTPS mit Let's Encrypt). Port 443 lässt die Firewall des
+# Laptops nur aus Deutschland zu (geoip/, siehe Anleitung).
 #
 # Anleitung: docs/extern-erreichbar.md
 # Voraussetzung: Linux mit Docker Engine (nicht Docker Desktop), weil Caddy
-# im Host-Netz laufen muss, damit echte Client-IPs (auch IPv6) ankommen.
+# im Host-Netz laufen muss, damit echte Client-IPs (auch IPv6) ankommen
+# und der Deutschland-Filter der Firewall greift.
 #
 # Netz: Alle Container außer Caddy hängen im Netz "intern" mit festen Adressen.
 # Caddy (Host-Netz) erreicht sie direkt; die Container sehen Caddy dabei als
@@ -69,46 +71,23 @@ services:
       - com.centurylinklabs.watchtower.enable=true
     restart: unless-stopped
 
-  crowdsec:
-    image: crowdsecurity/crowdsec:latest
-    environment:
-      TZ: Europe/Berlin
-      # Caddy-Logs auswerten + virtuelle Patches gegen bekannte Lücken (AppSec)
-      COLLECTIONS: "crowdsecurity/caddy crowdsecurity/appsec-virtual-patching"
-      # Legt den Bouncer für Caddy mit diesem Schlüssel an
-      BOUNCER_KEY_caddy: ${CROWDSEC_BOUNCER_KEY:?CROWDSEC_BOUNCER_KEY fehlt in .env}
-    volumes:
-      - ./crowdsec/acquis.d:/etc/crowdsec/acquis.d:ro
-      - caddy-logs:/var/log/caddy:ro
-      - crowdsec-db:/var/lib/crowdsec/data
-      - crowdsec-config:/etc/crowdsec
-    networks:
-      intern:
-        ipv4_address: 172.30.80.12
-    labels:
-      - com.centurylinklabs.watchtower.enable=true
-    restart: unless-stopped
 
   caddy:
-    # Caddy mit CrowdSec-Modul, wird lokal gebaut (Watchtower aktualisiert es
-    # nicht, siehe Anleitung "Updates").
-    build: ./caddy
-    image: zeiterfassung-caddy:local
+    image: caddy:2-alpine
     network_mode: host
     environment:
       APP_DOMAIN: ${APP_DOMAIN}
       AUTH_DOMAIN: ${AUTH_DOMAIN}
       ACME_EMAIL: ${ACME_EMAIL:?ACME_EMAIL fehlt in .env}
-      CROWDSEC_BOUNCER_KEY: ${CROWDSEC_BOUNCER_KEY}
     volumes:
       - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
       - caddy-config:/config
-      - caddy-logs:/var/log/caddy
     depends_on:
-      - crowdsec
       - nfc-time-tracking
       - pocket-id
+    labels:
+      - com.centurylinklabs.watchtower.enable=true
     restart: unless-stopped
 
   watchtower:
@@ -141,8 +120,5 @@ volumes:
     external: true
     name: ${NFC_BACKUP_VOLUME:?NFC_BACKUP_VOLUME fehlt in .env}
   pocket-id-data:
-  crowdsec-db:
-  crowdsec-config:
   caddy-data:
   caddy-config:
-  caddy-logs:

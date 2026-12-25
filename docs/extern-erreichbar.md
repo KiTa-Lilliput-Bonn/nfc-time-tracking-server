@@ -8,7 +8,8 @@ Für die Mitarbeitenden gibt es ein eigenes Blatt: [Anmeldung mit Passkey](anmel
 
 ```
 Internet ──► Fritzbox (TCP 80 + 443) ──► Kita-Laptop
-                                          └─ Caddy (HTTPS, Let's Encrypt) + CrowdSec
+                                          ├─ Firewall: Port 443 nur aus Deutschland
+                                          └─ Caddy (HTTPS, Let's Encrypt)
                                                ├─ zeit.example.de  ──► Zeiterfassung
                                                └─ login.example.de ──► Pocket ID (Passkeys)
 
@@ -19,7 +20,7 @@ Kita-Netz ──► http://<Laptop-IP>:8080 ──► Zeiterfassung (wie bisher)
 | --- | --- |
 | **Caddy** | Holt und erneuert das HTTPS-Zertifikat von Let's Encrypt automatisch. Leitet Anfragen an App und Pocket ID weiter. Sperrt von außen alles, was nur im Kita-Netz gebraucht wird. |
 | **Pocket ID** | Anmeldung mit Passkey (Fingerabdruck, Gesicht oder Displaysperre des Handys), ohne Passwort. Die App kennt Pocket ID über SSO (OpenID Connect), siehe [sso.md](sso.md). Später auch für Nextcloud nutzbar. |
-| **CrowdSec** | Erkennt Angriffe in den Zugriffslogs (z. B. Durchprobieren, Suche nach Lücken) und sperrt die IP. Lädt außerdem eine Liste bekannter Angreifer-IPs und blockt Angriffe auf bekannte Lücken (AppSec). Behebt keine Fehler in der App selbst. |
+| **Deutschland-Filter** | Die Firewall des Laptops (nftables) lässt Port 443 nur für IP-Adressen zu, die in Deutschland registriert sind, plus das Kita-Netz. Das hält den Großteil der automatischen Scans aus dem Ausland fern. Port 80 bleibt weltweit offen, dort gibt es nur die Zertifikatsprüfung und die Weiterleitung auf HTTPS. Gezielte Angriffe über deutsche Server oder VPNs hält der Filter nicht auf, dagegen helfen Passkeys, die Sperren und Updates. |
 
 **Von außen geht:** Anmeldung über Pocket ID, danach die ganze App mit den Rechten des Kontos.
 
@@ -32,7 +33,7 @@ Kita-Netz ──► http://<Laptop-IP>:8080 ──► Zeiterfassung (wie bisher)
 
 ## Voraussetzungen
 
-- **Linux** auf dem Laptop mit **Docker Engine** und Compose-Plugin (`docker compose version` ≥ 2.20). Docker Desktop (Windows/Mac) geht nicht: Dort kommen die echten IP-Adressen der Besucher nicht an, dann funktionieren weder CrowdSec noch die Sperren fürs Kita-Netz.
+- **Linux** auf dem Laptop mit **Docker Engine** und Compose-Plugin (`docker compose version` ≥ 2.20). Docker Desktop (Windows/Mac) geht nicht: Dort kommen die echten IP-Adressen der Besucher nicht an, dann funktionieren weder der Deutschland-Filter noch die Sperren fürs Kita-Netz. Getestet ist die Anleitung für **Debian 13** (nftables).
 - Der Laptop läuft durchgehend (kein Standby, Deckel zu ohne Ruhezustand) und hat in der Fritzbox immer dieselbe IPv4-Adresse.
 - Eine eigene Domain, bei der ihr zwei Subdomains anlegen könnt, z. B. `zeit.example.de` und `login.example.de`. Eine DNS-API braucht ihr nicht.
 - Ein Internetanschluss, der von außen erreichbar ist (nächster Abschnitt).
@@ -70,7 +71,7 @@ Prüfen (dauert je nach Anbieter einige Minuten bis Stunden): `nslookup zeit.exa
    - **„Freigabe aktivieren für IPv4“** und **„für IPv6“** ankreuzen (bei DS-Lite nur IPv6).
 4. **Nicht** freigeben: Port 8080. Er bleibt im Kita-Netz.
 
-Port 80 braucht Caddy für Let's Encrypt und um `http://` auf `https://` umzuleiten.
+Port 80 braucht Caddy für Let's Encrypt und um `http://` auf `https://` umzuleiten. Er bleibt weltweit offen, weil Let's Encrypt auch von Servern im Ausland prüft. Caddy holt Zertifikate deshalb nur über Port 80 (die Prüfung über Port 443 ist abgeschaltet, sie würde am Deutschland-Filter scheitern).
 
 ## 4. Konfiguration auf dem Laptop
 
@@ -109,7 +110,6 @@ In `.env` eintragen:
 | `ACME_EMAIL` | E-Mail für Hinweise von Let's Encrypt |
 | `NFC_DATA_VOLUME`, `NFC_BACKUP_VOLUME` | die Volume-Namen aus 4.1 |
 | `POCKET_ID_ENCRYPTION_KEY` | Ausgabe von `openssl rand -base64 32` |
-| `CROWDSEC_BOUNCER_KEY` | Ausgabe von `openssl rand -hex 32` |
 
 Den `POCKET_ID_ENCRYPTION_KEY` zusätzlich sicher aufbewahren (z. B. im Passwortmanager). Ohne ihn lässt sich eine Sicherung von Pocket ID nicht mehr öffnen.
 
@@ -121,7 +121,7 @@ docker compose down
 
 # dann:
 cd /opt/zeiterfassung
-docker compose up -d --build
+docker compose up -d
 docker compose ps
 ```
 
@@ -213,21 +213,45 @@ Von außen sperrt Caddy die Anmeldung mit Passwort immer. Im Kita-Netz (`http://
 
 Das Superadmin-Passwort als Notzugang behalten und sicher aufbewahren.
 
-## 9. CrowdSec
+## 9. Deutschland-Filter einrichten
 
-CrowdSec wertet das Zugriffslog von Caddy aus und sperrt auffällige IPs für einige Stunden. Anfragen aus dem Kita-Netz (private Adressen) werden nie gesperrt.
+Der Filter ist ein kleines Skript mit systemd-Timer. Es lädt jede Woche die Liste der in Deutschland registrierten IP-Bereiche (IPv4 und IPv6) aus der offiziellen Statistik des RIPE NCC und schreibt sie in eine eigene nftables-Tabelle `geoip_de`. Die Regeln von Docker bleiben unberührt: Caddy läuft im Host-Netz, der Filter greift nur dort; Port 8080 der App betrifft er nicht.
 
-Nützliche Befehle (im Ordner `/opt/zeiterfassung`):
+Einmalig installieren (im Ordner `/opt/zeiterfassung`):
 
 ```bash
-docker compose exec crowdsec cscli metrics            # was wurde ausgewertet
-docker compose exec crowdsec cscli alerts list        # erkannte Angriffe
-docker compose exec crowdsec cscli decisions list     # aktuelle Sperren
-docker compose exec crowdsec cscli decisions delete --ip 1.2.3.4   # Sperre aufheben
-docker compose exec crowdsec cscli bouncers list      # Caddy muss hier auftauchen
+sudo apt install nftables curl
+sudo install -m 755 geoip/geoip-de.sh /usr/local/sbin/geoip-de.sh
+sudo install -m 644 geoip/geoip-de.service geoip/geoip-de.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now geoip-de.service geoip-de.timer
 ```
 
-**Datenschutz:** CrowdSec meldet erkannte Angriffe (IP-Adresse, Zeit, Art des Angriffs) an die zentrale CrowdSec-API und bekommt dafür die Liste bekannter Angreifer-IPs. Das sollte der Träger in sein Verarbeitungsverzeichnis aufnehmen. Wer das nicht möchte, setzt beim Dienst `crowdsec` in `docker-compose.yml` die Umgebungsvariable `DISABLE_ONLINE_API: "true"`. Dann sperrt CrowdSec nur noch nach eigenen Beobachtungen.
+Prüfen:
+
+```bash
+sudo systemctl status geoip-de.service     # „Filter aktiv für Port(s) 443: … IPv4- und … IPv6-Bereiche“
+sudo nft list chain inet geoip_de input    # Zähler zeigt, wie viele Verbindungen verworfen wurden
+systemctl list-timers geoip-de.timer       # nächste Aktualisierung
+```
+
+Klappt der Download einmal nicht, bleibt die zuletzt geladene Liste aktiv (gespeichert in `/var/lib/geoip-de/`). Beim Neustart des Laptops wird zuerst die gespeicherte Liste geladen, dann aktualisiert.
+
+**Einstellungen** in `/etc/default/geoip-de` (Datei anlegen, danach `sudo systemctl start geoip-de`):
+
+```sh
+# weitere Länder zulassen, z. B. für Urlaub in Österreich und der Schweiz
+GEOIP_COUNTRIES="DE AT CH"
+# einzelne Adressen oder Netze zusätzlich zulassen
+GEOIP_ALLOW_EXTRA="203.0.113.7 2001:db8:1234::/48"
+```
+
+**Filter abschalten:** `sudo systemctl disable --now geoip-de.timer && sudo /usr/local/sbin/geoip-de.sh --off`
+
+**Gut zu wissen:**
+- Im Urlaub im Ausland kommt man über fremdes WLAN nicht in die App, ebenso mit einem ausländischen VPN. Mit deutscher SIM-Karte klappt es im Roaming meistens, weil die Verbindung über den deutschen Anbieter läuft.
+- Die Liste richtet sich nach der Registrierung der Adressen. Vereinzelt nutzen deutsche Anschlüsse Adressen, die woanders registriert sind (z. B. Starlink). Solche Adressen über `GEOIP_ALLOW_EXTRA` freigeben. Im Kita-Netz geht es immer.
+- `sudo systemctl restart nftables` lädt `/etc/nftables.conf` neu und löscht dabei unter Debian alle Regeln, auch die von Docker und dem Filter. Danach `sudo systemctl restart docker geoip-de` ausführen. Im normalen Betrieb ist das nicht nötig.
 
 ## 10. Von außen testen
 
@@ -242,18 +266,9 @@ Optional: [SSL Labs](https://www.ssllabs.com/ssltest/) mit `zeit.example.de` auf
 
 ## 11. Updates
 
-- **Zeiterfassung, Pocket ID, CrowdSec:** Watchtower aktualisiert sie jede Nacht um 03:00 (Pocket ID innerhalb von Version 3).
-- **Caddy** wird lokal gebaut, Watchtower kann es nicht aktualisieren. Einmal im Monat neu bauen:
-
-  ```bash
-  cd /opt/zeiterfassung && docker compose build --pull caddy && docker compose up -d caddy
-  ```
-
-  Oder automatisch per Cron (`sudo crontab -e`), jeden 1. des Monats um 03:30:
-
-  ```
-  30 3 1 * * cd /opt/zeiterfassung && docker compose build --pull caddy && docker compose up -d caddy
-  ```
+- **Zeiterfassung, Pocket ID, Caddy:** Watchtower aktualisiert sie jede Nacht um 03:00 (Pocket ID innerhalb von Version 3, Caddy innerhalb von Version 2).
+- **Deutschland-Filter:** aktualisiert sich jeden Montag selbst (Abschnitt 9).
+- **Debian:** Sicherheitsupdates automatisch einspielen lassen: `sudo apt install unattended-upgrades`.
 
 - **Sicherung:** Neben der Zeiterfassung auch das Volume `zeiterfassung_pocket-id-data` sichern (Benutzer und Passkeys), zusammen mit dem `POCKET_ID_ENCRYPTION_KEY`.
 
@@ -264,7 +279,8 @@ Optional: [SSL Labs](https://www.ssllabs.com/ssltest/) mit `zeit.example.de` auf
 | Kein Zertifikat, im Caddy-Log `timeout during connect` oder `connection refused` | Port 80/443 nicht freigegeben, DNS zeigt woanders hin, oder DS-Lite ohne AAAA-Eintrag. `nslookup` prüfen und die Freigaben in der Fritzbox. Let's Encrypt erlaubt nur wenige Fehlversuche pro Stunde, also nach Änderungen etwas warten. |
 | „Mit Kita-Konto anmelden“ führt zu einer Fehlermeldung | `docker compose logs nfc-time-tracking | grep -i oidc`. Client-ID/-Geheimnis prüfen und die Callback-URL in Pocket ID (muss genau `https://zeit.example.de/api/v1/auth/oidc/callback` lauten). |
 | „Zu diesem SSO-Konto gibt es keinen Benutzer“ | Benutzername in Pocket ID und Zeiterfassung unterscheidet sich. |
-| Von außen kommt plötzlich niemand mehr rein | `cscli decisions list`; ggf. Sperre löschen. `docker compose ps`: läuft `caddy`? |
+| Von außen kommt plötzlich niemand mehr rein | `docker compose ps`: läuft `caddy`? `sudo systemctl status geoip-de`: Fehler beim Laden der Liste? Zum Test den Filter mit `sudo /usr/local/sbin/geoip-de.sh --off` abschalten. |
+| Eine Person kommt von außen nicht rein, andere schon | Wahrscheinlich eine ausländische oder anders registrierte IP (Urlaub, VPN, Starlink). Die Person kann ihre IP z. B. auf einer „Wie ist meine IP“-Seite nachsehen; dann in `GEOIP_ALLOW_EXTRA` eintragen. |
 | Ersteinrichtung „nur im Kita-Netz möglich“ | Abschnitt 5.1: am Laptop mit `/etc/hosts`-Eintrag öffnen. Über IPv6 haben auch Geräte im Kita-WLAN öffentliche Adressen und zählen deshalb als „außen“. |
 | Passwort-Login im Kita-WLAN über `https://zeit…` gesperrt | Gleicher Grund (IPv6). Im Kita-Netz `http://<Laptop-IP>:8080` nutzen. |
 
@@ -274,12 +290,13 @@ Pocket ID kann weitere Apps bedienen. Für Nextcloud:
 
 1. In Pocket ID einen weiteren Client anlegen, Callback-URL `https://cloud.example.de/apps/user_oidc/code`.
 2. In Nextcloud die App **„OpenID Connect user backend“** (`user_oidc`) installieren und unter **Verwaltung → OpenID Connect** Pocket ID eintragen (Discovery-URL `https://login.example.de/.well-known/openid-configuration`).
-3. Läuft Nextcloud auf demselben Laptop, im `Caddyfile` einen weiteren Block mit `import schutz` und `reverse_proxy` zur Nextcloud anlegen.
+3. Läuft Nextcloud auf demselben Laptop, im `Caddyfile` einen weiteren Block mit `import basis` und `reverse_proxy` zur Nextcloud anlegen.
 
 ## Technische Details
 
-- Caddy läuft im **Host-Netz** des Laptops. Nur so sehen Caddy und CrowdSec bei IPv4 und IPv6 die echte Adresse der Besucher. Die übrigen Container hängen im Docker-Netz `intern` (172.30.80.0/24) mit festen Adressen; Caddy erscheint dort als `172.30.80.1`. Nur diese Adresse ist in App (`NFC_SERVER_TRUSTED_PROXIES`) und Pocket ID (`TRUST_PROXY`) als Proxy eingetragen; nur dann übernehmen sie die Besucher-IP aus `X-Forwarded-For` (wichtig für die Login-Bremse).
-- „Kita-Netz“ heißt für Caddy: private Adressen (10.x, 172.16–31.x, 192.168.x, 127.x, fd00::/8).
+- Caddy läuft im **Host-Netz** des Laptops. Nur so sehen Caddy und die Firewall bei IPv4 und IPv6 die echte Adresse der Besucher. Die übrigen Container hängen im Docker-Netz `intern` (172.30.80.0/24) mit festen Adressen; Caddy erscheint dort als `172.30.80.1`. Nur diese Adresse ist in App (`NFC_SERVER_TRUSTED_PROXIES`) und Pocket ID (`TRUST_PROXY`) als Proxy eingetragen; nur dann übernehmen sie die Besucher-IP aus `X-Forwarded-For` (wichtig für die Login-Bremse).
+- Caddy holt Zertifikate nur über die HTTP-Prüfung (`disable_tlsalpn_challenge`), weil Port 443 für Prüfserver im Ausland gesperrt ist.
+- „Kita-Netz“ heißt für Caddy und den Filter: private Adressen (10.x, 172.16–31.x, 192.168.x, 127.x, fd00::/8).
 - Die App erreicht Pocket ID über Caddy auf dem Laptop selbst (`extra_hosts`), nicht über die Fritzbox.
 - Sicherheits-Header (CSP, HSTS usw.) setzt die App selbst; Caddy entfernt nur den `Server`-Header.
 - HTTP/3 ist abgeschaltet, damit nur TCP 80/443 freigegeben werden müssen.
