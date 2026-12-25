@@ -52,11 +52,6 @@ const { year: isoYear, week: isoWeek } = isoWeekAndYear(anchor)
 export const E2E_YEAR = anchor.getFullYear()
 export const E2E_MONTH = anchor.getMonth() + 1
 export const E2E_WORK_DATE = toIsoDateLocal(anchor)
-const gapAnchor = new Date(anchor)
-gapAnchor.setDate(gapAnchor.getDate() - 1)
-/** Gestern (UTC): für Dienstplan-Lücken und Schicht-Warnungen (nur Tage vor heute). */
-export const E2E_GAP_DATE = toIsoDateLocal(gapAnchor)
-export const E2E_ALERT_DATE = E2E_GAP_DATE
 export const E2E_ABSENCE_DATE = E2E_WORK_DATE
 /** Ostersonntag (gregorianisch), wie timecalc.easterDate im Server. */
 function easterSunday(year: number): Date {
@@ -111,6 +106,27 @@ function scheduleDate(): Date {
 }
 
 export const E2E_SCHEDULE_DATE = toIsoDateLocal(scheduleDate())
+
+/**
+ * Letzter Werktag (Mo–Fr) vor heute, der kein NRW-Feiertag oder Brauchtumstag ist. An Feiertagen
+ * gibt es keine Dienstplan-Lücken; „gestern“ ist z. B. am 25.12. Heiligabend und am Montag Sonntag.
+ */
+function lastWorkdayBeforeAnchor(): Date {
+  const x = new Date(anchor)
+  do {
+    x.setDate(x.getDate() - 1)
+  } while (x.getDay() === 0 || x.getDay() === 6 || isNrwHoliday(x))
+  return x
+}
+
+const gapDay = lastWorkdayBeforeAnchor()
+/** Letzter Werktag vor heute ohne Feiertag (UTC): für Dienstplan-Lücken und Schicht-Warnungen. */
+export const E2E_GAP_DATE = toIsoDateLocal(gapDay)
+export const E2E_ALERT_DATE = E2E_GAP_DATE
+/** Wie viele Wochen E2E_GAP_DATE vor der aktuellen Woche liegt (0 = diese Woche). */
+export const E2E_GAP_WEEKS_BACK = Math.round(
+  (weekMonday.getTime() - startOfISOWeek(gapDay).getTime()) / (7 * 86400000),
+)
 export const E2E_WEEK_YEAR = isoYear
 export const E2E_WEEK = isoWeek
 
