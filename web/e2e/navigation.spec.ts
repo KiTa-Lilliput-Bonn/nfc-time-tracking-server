@@ -1,7 +1,7 @@
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test'
 
 import { apiLogin, authHeaders, loginAsAdmin, tokenAfterRequiredPasswordChange } from './helpers/auth'
-import { E2E_GAP_DATE, E2E_WORK_DATE } from './helpers/dates'
+import { E2E_GAP_DATE, E2E_GAP_WEEKS_BACK } from './helpers/dates'
 import { seedEmployee, seedScheduleShift, seedWeeklyHours } from './helpers/seed'
 import { selectPrimeOption, uniqueLabel } from './helpers/ui'
 
@@ -98,8 +98,8 @@ test.describe('am Handy', () => {
 
     await page.getByTestId('bottom-nav-dienstplan').click()
     await expect(page.getByTestId('my-schedule')).toBeVisible()
-    // Gestern liegt montags in der Vorwoche.
-    if (new Date(`${E2E_WORK_DATE}T12:00:00`).getDay() === 1) {
+    // Der Tag kann in einer früheren Woche liegen (montags, nach Feiertagen).
+    for (let i = 0; i < E2E_GAP_WEEKS_BACK; i++) {
       await page.getByRole('button', { name: 'Vorherige Woche' }).click()
     }
     await expect(page.getByTestId(`my-schedule-day-${E2E_GAP_DATE}`)).toContainText('08:00–15:00')
