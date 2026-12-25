@@ -74,9 +74,9 @@ function onDialogSaved() {
 <template>
   <div class="schedule-gaps">
     <p class="back">
-      <RouterLink to="/dashboard">← Dashboard</RouterLink>
+      <RouterLink to="/dashboard">← Heute</RouterLink>
     </p>
-    <h1 class="page-title">Offene Dienstplan-Tage</h1>
+    <h1 class="page-title">Fehlende Stempel</h1>
     <p class="sub">
       Geplante Schichten bis {{ through ? formatGermanDate(through) : 'gestern' }}, für die weder Arbeitszeiten noch eine
       Abwesenheit hinterlegt sind.

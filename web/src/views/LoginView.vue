@@ -67,7 +67,9 @@ async function onSubmit() {
     const detail =
       status === 403
         ? 'Die Anmeldung mit Passwort ist für dieses Konto abgeschaltet. Bitte über SSO anmelden.'
-        : 'Benutzername oder Passwort ungültig.'
+        : status === 429
+          ? 'Zu viele Fehlversuche. Bitte in einigen Minuten erneut versuchen.'
+          : 'Benutzername oder Passwort ungültig.'
     toast.add({ severity: 'error', summary: 'Anmeldung fehlgeschlagen', detail, life: 10000 })
   } finally {
     loading.value = false

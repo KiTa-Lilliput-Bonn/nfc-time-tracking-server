@@ -1,6 +1,6 @@
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test'
 
-import { authHeaders } from './helpers/auth'
+import { authHeaders, tokenAfterRequiredPasswordChange } from './helpers/auth'
 import { E2E_ADMIN_PASSWORD, E2E_ADMIN_USER } from './helpers/env'
 import { uniqueLabel } from './helpers/ui'
 
@@ -13,7 +13,8 @@ async function apiSession(request: APIRequestContext, username: string, password
   const res = await request.post('/api/v1/auth/login', { data: { username, password } })
   expect(res.ok(), await res.text()).toBeTruthy()
   const body = (await res.json()) as Session
-  return { token: body.token, user: { ...body.user, must_change_password: false } }
+  const token = await tokenAfterRequiredPasswordChange(request, body, password)
+  return { token, user: { ...body.user, must_change_password: false } }
 }
 
 async function useSession(page: Page, s: Session, path: string) {
@@ -49,7 +50,8 @@ test('child sick days: Leitung sets children, employee reports, counter after ap
   const [from, to] = septemberTueWed(year)
 
   // Leitung: 2 Kinder unter 12 eintragen.
-  await useSession(page, admin, `/employees/${emp.user.id}`)
+  // Kinderkranktage stehen bei der Person unter „Einstellungen“.
+  await useSession(page, admin, `/employees/${emp.user.id}?tab=settings`)
   const card = page.getByTestId('employee-child-sick')
   await expect(card).toContainText(`Kinderkrankentage ${year}`)
   await expect(card).toContainText('Noch keine Angaben zu Kindern')
@@ -73,6 +75,7 @@ test('child sick days: Leitung sets children, employee reports, counter after ap
 
   // Leitung genehmigt.
   await useSession(page, admin, '/requests')
+  await page.getByTestId('request-list-item').filter({ hasText: displayName }).click()
   const req = page.getByTestId('leitung-request').filter({ hasText: displayName })
   await expect(req).toContainText('Kind krank')
   await expect(req.getByTestId('request-child-sick')).toContainText(`bisher 0 von ${ent}`)

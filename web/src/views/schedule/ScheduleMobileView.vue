@@ -1686,7 +1686,7 @@ const saveHint = computed(() => {
   position: fixed;
   left: 0.75rem;
   right: 0.75rem;
-  bottom: calc(0.9rem + env(safe-area-inset-bottom, 0px));
+  bottom: calc(0.9rem + var(--bottom-nav-h, 0px) + env(safe-area-inset-bottom, 0px));
   z-index: 1200;
   background: #1e293b;
   color: #fff;

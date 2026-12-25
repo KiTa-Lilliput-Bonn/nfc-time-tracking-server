@@ -80,8 +80,8 @@ func (s *UserStore) GetByID(ctx context.Context, id int) (*model.User, error) {
 	var gid sql.NullInt64
 	var sso sql.NullString
 	err := s.db.DB.QueryRowContext(ctx,
-		`SELECT id, username, password_hash, display_name, group_id, role, active, must_change_password, default_team_meeting_participant, opening_hours_balance, opening_vacation_days, created_at, updated_at, sso_subject FROM users WHERE id = ?`, id).
-		Scan(&u.ID, &u.Username, &u.PasswordHash, &u.DisplayName, &gid, &u.Role, &u.Active, &u.MustChangePassword, &u.DefaultTeamMeetingParticipant, &u.OpeningHoursBalance, &u.OpeningVacationDays, &u.CreatedAt, &u.UpdatedAt, &sso)
+		`SELECT id, username, password_hash, display_name, group_id, role, active, must_change_password, default_team_meeting_participant, opening_hours_balance, opening_vacation_days, created_at, updated_at, sso_subject, session_version FROM users WHERE id = ?`, id).
+		Scan(&u.ID, &u.Username, &u.PasswordHash, &u.DisplayName, &gid, &u.Role, &u.Active, &u.MustChangePassword, &u.DefaultTeamMeetingParticipant, &u.OpeningHoursBalance, &u.OpeningVacationDays, &u.CreatedAt, &u.UpdatedAt, &sso, &u.SessionVersion)
 	if err == sql.ErrNoRows {
 		return nil, fmt.Errorf("user not found: %d", id)
 	}
@@ -98,8 +98,8 @@ func (s *UserStore) GetByUsername(ctx context.Context, username string) (*model.
 	var gid sql.NullInt64
 	var sso sql.NullString
 	err := s.db.DB.QueryRowContext(ctx,
-		`SELECT id, username, password_hash, display_name, group_id, role, active, must_change_password, default_team_meeting_participant, opening_hours_balance, opening_vacation_days, created_at, updated_at, sso_subject FROM users WHERE username = ?`, username).
-		Scan(&u.ID, &u.Username, &u.PasswordHash, &u.DisplayName, &gid, &u.Role, &u.Active, &u.MustChangePassword, &u.DefaultTeamMeetingParticipant, &u.OpeningHoursBalance, &u.OpeningVacationDays, &u.CreatedAt, &u.UpdatedAt, &sso)
+		`SELECT id, username, password_hash, display_name, group_id, role, active, must_change_password, default_team_meeting_participant, opening_hours_balance, opening_vacation_days, created_at, updated_at, sso_subject, session_version FROM users WHERE username = ?`, username).
+		Scan(&u.ID, &u.Username, &u.PasswordHash, &u.DisplayName, &gid, &u.Role, &u.Active, &u.MustChangePassword, &u.DefaultTeamMeetingParticipant, &u.OpeningHoursBalance, &u.OpeningVacationDays, &u.CreatedAt, &u.UpdatedAt, &sso, &u.SessionVersion)
 	if err == sql.ErrNoRows {
 		return nil, fmt.Errorf("user not found: %s", username)
 	}
@@ -112,7 +112,7 @@ func (s *UserStore) GetByUsername(ctx context.Context, username string) (*model.
 }
 
 func (s *UserStore) List(ctx context.Context, activeOnly bool) ([]model.User, error) {
-	query := `SELECT id, username, password_hash, display_name, group_id, role, active, must_change_password, default_team_meeting_participant, opening_hours_balance, opening_vacation_days, created_at, updated_at, sso_subject FROM users`
+	query := `SELECT id, username, password_hash, display_name, group_id, role, active, must_change_password, default_team_meeting_participant, opening_hours_balance, opening_vacation_days, created_at, updated_at, sso_subject, session_version FROM users`
 	if activeOnly {
 		query += ` WHERE active = 1`
 	}
@@ -129,7 +129,7 @@ func (s *UserStore) List(ctx context.Context, activeOnly bool) ([]model.User, er
 		var u model.User
 		var gid sql.NullInt64
 		var sso sql.NullString
-		if err := rows.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.DisplayName, &gid, &u.Role, &u.Active, &u.MustChangePassword, &u.DefaultTeamMeetingParticipant, &u.OpeningHoursBalance, &u.OpeningVacationDays, &u.CreatedAt, &u.UpdatedAt, &sso); err != nil {
+		if err := rows.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.DisplayName, &gid, &u.Role, &u.Active, &u.MustChangePassword, &u.DefaultTeamMeetingParticipant, &u.OpeningHoursBalance, &u.OpeningVacationDays, &u.CreatedAt, &u.UpdatedAt, &sso, &u.SessionVersion); err != nil {
 			return nil, err
 		}
 		scanGroupID(&u.GroupID, gid)
@@ -158,7 +158,7 @@ func (s *UserStore) Update(ctx context.Context, u *model.User) error {
 
 func (s *UserStore) SetPassword(ctx context.Context, userID int, passwordHash string, mustChangePassword bool) error {
 	_, err := s.db.DB.ExecContext(ctx,
-		`UPDATE users SET password_hash = ?, must_change_password = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+		`UPDATE users SET password_hash = ?, must_change_password = ?, session_version = session_version + 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
 		passwordHash, mustChangePassword, userID)
 	if err != nil {
 		return fmt.Errorf("set password: %w", err)
@@ -228,8 +228,12 @@ func (s *UserStore) SetSSOSubject(ctx context.Context, userID int, subject strin
 	if subject != "" {
 		v = subject
 	}
-	_, err := s.db.DB.ExecContext(ctx,
-		`UPDATE users SET sso_subject = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, v, userID)
+	q := `UPDATE users SET sso_subject = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`
+	if subject == "" {
+		// Trennen meldet alle per SSO angemeldeten Sitzungen ab.
+		q = `UPDATE users SET sso_subject = ?, session_version = session_version + 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?`
+	}
+	_, err := s.db.DB.ExecContext(ctx, q, v, userID)
 	if err != nil {
 		return fmt.Errorf("set sso subject: %w", err)
 	}

@@ -308,7 +308,7 @@ function groupRowIndex(g: UserGroup) {
         <DataTable :value="members" data-key="id" striped-rows size="small" class="mt">
           <Column field="display_name" header="Name" sortable>
             <template #body="{ data }: { data: Employee }">
-              <RouterLink class="link" :to="`/employees/${data.id}/edit`">{{ data.display_name }}</RouterLink>
+              <RouterLink class="link" :to="`/employees/${data.id}?tab=settings`">{{ data.display_name }}</RouterLink>
             </template>
           </Column>
           <Column field="username" header="Benutzername" sortable />

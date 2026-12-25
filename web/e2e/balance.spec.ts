@@ -3,6 +3,7 @@ import { test, expect } from '@playwright/test'
 import { apiLogin, loginAsAdmin } from './helpers/auth'
 import { E2E_MONTH, E2E_YEAR } from './helpers/dates'
 import { seedBalanceScenario, seedEmployee } from './helpers/seed'
+import { formatHoursHM } from '../src/utils/hours'
 
 test('employee balance tab shows seeded month saldo', async ({ page, request }) => {
   const token = await apiLogin(request)
@@ -21,6 +22,6 @@ test('employee balance tab shows seeded month saldo', async ({ page, request }) 
 
   const card = page.getByTestId('balance-card')
   await expect(card).toBeVisible()
-  await expect(card.getByTestId('balance-worked')).toContainText(bal.worked_hours.toFixed(2))
-  await expect(card.getByTestId('balance-month')).toContainText(bal.balance_hours.toFixed(2))
+  await expect(card.getByTestId('balance-worked')).toContainText(formatHoursHM(bal.worked_hours))
+  await expect(card.getByTestId('balance-month')).toContainText(formatHoursHM(bal.balance_hours))
 })

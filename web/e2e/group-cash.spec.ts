@@ -1,6 +1,6 @@
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test'
 
-import { authHeaders } from './helpers/auth'
+import { authHeaders, tokenAfterRequiredPasswordChange } from './helpers/auth'
 import { E2E_ADMIN_PASSWORD, E2E_ADMIN_USER } from './helpers/env'
 import { uniqueLabel } from './helpers/ui'
 
@@ -13,7 +13,8 @@ async function apiSession(request: APIRequestContext, username: string, password
   const res = await request.post('/api/v1/auth/login', { data: { username, password } })
   expect(res.ok(), await res.text()).toBeTruthy()
   const body = (await res.json()) as Session
-  return { token: body.token, user: { ...body.user, must_change_password: false } }
+  const token = await tokenAfterRequiredPasswordChange(request, body, password)
+  return { token, user: { ...body.user, must_change_password: false } }
 }
 
 async function useSession(page: Page, s: Session, path: string) {

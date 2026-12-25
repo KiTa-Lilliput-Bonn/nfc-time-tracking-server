@@ -344,13 +344,7 @@ func TestAuthJWT_RechecksUserOnEveryRequest(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 	users := sqlite.NewUserStore(db)
 	auth := authsvc.New("test-secret-key-for-jwt", 1)
-	auth.SetUserLookup(func(ctx context.Context, id int) (bool, string, error) {
-		u, err := users.GetByID(ctx, id)
-		if err != nil {
-			return false, "", err
-		}
-		return u.Active, string(u.Role), nil
-	})
+	auth.SetUserLookup(UserStateLookup(users))
 	u := &model.User{Username: "lea", DisplayName: "Lea", Role: model.RoleLeitung, Active: true, PasswordHash: "x"}
 	if err := users.Create(context.Background(), u); err != nil {
 		t.Fatal(err)

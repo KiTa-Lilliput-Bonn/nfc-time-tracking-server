@@ -1,6 +1,6 @@
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test'
 
-import { authHeaders } from './helpers/auth'
+import { authHeaders, tokenAfterRequiredPasswordChange } from './helpers/auth'
 import { E2E_ADMIN_PASSWORD, E2E_ADMIN_USER } from './helpers/env'
 import { E2E_WORK_DATE } from './helpers/dates'
 import { seedManualWorkPeriod } from './helpers/seed'
@@ -25,7 +25,8 @@ async function apiSession(request: APIRequestContext, username: string, password
   const res = await request.post('/api/v1/auth/login', { data: { username, password } })
   expect(res.ok(), await res.text()).toBeTruthy()
   const body = (await res.json()) as Session
-  return { token: body.token, user: { ...body.user, must_change_password: false } }
+  const token = await tokenAfterRequiredPasswordChange(request, body, password)
+  return { token, user: { ...body.user, must_change_password: false } }
 }
 
 /** Legt Mitarbeitende an und meldet sie per API an (ein Login, wegen Login-Rate-Limit pro IP). */
@@ -92,11 +93,12 @@ test('employee time correction needs Leitung approval; rejection needs a comment
 
   await useSession(page, admin, '/requests')
   await expect(page.getByTestId('pending-requests-badge')).toBeVisible()
+  await page.getByTestId('request-list-item').filter({ hasText: displayName }).click()
   const card = page.getByTestId('leitung-request').filter({ hasText: displayName })
+  // Ablehnen geht erst mit Kommentar.
+  await expect(card.getByTestId('request-reject')).toBeDisabled()
+  await card.getByTestId('reject-comment').fill('Laut Dienstplan Beginn 8:00')
   await card.getByTestId('request-reject').click()
-  await expect(page.getByTestId('reject-confirm')).toBeDisabled()
-  await page.getByTestId('reject-comment').fill('Laut Dienstplan Beginn 8:00')
-  await page.getByTestId('reject-confirm').click()
   await expect(card).toBeHidden()
 
   corr = await request.get(`/api/v1/employees/${emp.user.id}/corrections`, {
@@ -132,6 +134,7 @@ test('approved vacation request creates vacation days', async ({ page, request }
   const req = (await created.json()) as { vacation_dates: string[] }
 
   await useSession(page, admin, '/requests')
+  await page.getByTestId('request-list-item').filter({ hasText: displayName }).click()
   const card = page.getByTestId('leitung-request').filter({ hasText: displayName })
   await card.getByTestId('request-approve').click()
   await expect(card).toBeHidden()

@@ -58,8 +58,59 @@ gapAnchor.setDate(gapAnchor.getDate() - 1)
 export const E2E_GAP_DATE = toIsoDateLocal(gapAnchor)
 export const E2E_ALERT_DATE = E2E_GAP_DATE
 export const E2E_ABSENCE_DATE = E2E_WORK_DATE
-/** Letzter Mo–Fr-Tag ≤ heute (Dienstplan-Raster hat kein Wochenende). */
-export const E2E_SCHEDULE_DATE = toIsoDateLocal(clampToScheduleWeekday(anchor))
+/** Ostersonntag (gregorianisch), wie timecalc.easterDate im Server. */
+function easterSunday(year: number): Date {
+  const a = year % 19
+  const b = Math.floor(year / 100)
+  const c = year % 100
+  const d = Math.floor(b / 4)
+  const e = b % 4
+  const f = Math.floor((b + 8) / 25)
+  const g = Math.floor((b - f + 1) / 3)
+  const h = (19 * a + b - d - g + 15) % 30
+  const i = Math.floor(c / 4)
+  const k = c % 4
+  const l = (32 + 2 * e + 2 * i - h - k) % 7
+  const m = Math.floor((a + 11 * h + 22 * l) / 451)
+  const month = Math.floor((h + l - 7 * m + 114) / 31)
+  const day = ((h + l - 7 * m + 114) % 31) + 1
+  return new Date(year, month - 1, day)
+}
+
+/**
+ * NRW-Feiertage und Brauchtumstage wie timecalc.GenerateNRWHolidays. Im Dienstplan sind diese Tage
+ * gesperrt, daher darf E2E_SCHEDULE_DATE keiner davon sein (z. B. Heiligabend).
+ */
+function isNrwHoliday(d: Date): boolean {
+  const y = d.getFullYear()
+  const md = `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
+  if (['01-01', '05-01', '10-03', '11-01', '12-24', '12-25', '12-26', '12-31'].includes(md)) return true
+  const easter = easterSunday(y)
+  const iso = toIsoDateLocal(d)
+  return [-48, -2, 1, 39, 50, 60].some((offset) => {
+    const x = new Date(easter)
+    x.setDate(x.getDate() + offset)
+    return toIsoDateLocal(x) === iso
+  })
+}
+
+/** Letzter Mo–Fr-Tag ≤ heute in dieser Woche, der kein Feiertag ist (Dienstplan-Raster hat kein Wochenende). */
+function scheduleDate(): Date {
+  const x = clampToScheduleWeekday(anchor)
+  const candidate = new Date(x)
+  while (candidate.getTime() >= weekMonday.getTime()) {
+    if (!isNrwHoliday(candidate)) return candidate
+    candidate.setDate(candidate.getDate() - 1)
+  }
+  // Ganze Woche bis heute Feiertage: auf den nächsten freien Werktag dieser Woche ausweichen.
+  const next = new Date(x)
+  for (let n = 0; n < 5 && (isNrwHoliday(next) || next.getDay() === 0 || next.getDay() === 6); n++) {
+    next.setDate(next.getDate() + 1)
+  }
+  return next
+}
+
+export const E2E_SCHEDULE_DATE = toIsoDateLocal(scheduleDate())
 export const E2E_WEEK_YEAR = isoYear
 export const E2E_WEEK = isoWeek
 

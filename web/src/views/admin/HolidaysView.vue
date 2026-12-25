@@ -124,7 +124,7 @@ async function remove(h: Holiday) {
 <template>
   <div class="page">
     <Card>
-      <template #title>Feiertage (Admin)</template>
+      <template #title>Feiertage</template>
       <template #content>
         <div class="toolbar">
           <label class="lbl">Jahr</label>

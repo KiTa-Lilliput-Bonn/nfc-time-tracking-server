@@ -29,6 +29,53 @@ export interface MeScheduleResponse {
   to: string
   schedules: Schedule[] | null
   team_meetings?: TeamMeeting[] | null
+  /** Schichten der Kolleg*innen aus der eigenen Gruppe (ohne Abwesende). */
+  colleagues?: ColleagueShift[] | null
+  holidays?: NamedDay[] | null
+  closures?: NamedDay[] | null
+}
+
+export interface ColleagueShift {
+  user_id: number
+  display_name: string
+  schedule_date: string
+  shift_start: string
+  shift_end: string
+}
+
+export interface NamedDay {
+  date: string
+  name: string
+}
+
+export interface ScheduleGapItem {
+  user_id: number
+  display_name: string
+  schedule_date: string
+  shift_start: string
+  shift_end: string
+  iso_week_year: number
+  iso_week: number
+}
+
+export interface OpenPunch {
+  user_id: number
+  display_name: string
+  work_date: string
+  punch_in: string
+}
+
+/** Hinweise: geplante Tage ohne Stempel und fehlendes „Gehen“ (letzte 14 Tage bis gestern). */
+export interface AttentionResult {
+  from: string
+  through: string
+  gaps: ScheduleGapItem[]
+  open_punches: OpenPunch[]
+}
+
+export async function fetchMeAttention() {
+  const { data } = await api.get<AttentionResult>('/me/attention')
+  return { ...data, gaps: data.gaps ?? [], open_punches: data.open_punches ?? [] }
 }
 
 export interface MeAbsencesResponse {
@@ -97,6 +144,9 @@ export async function fetchMeSchedule(from: string, to: string) {
     ...data,
     schedules: data.schedules ?? [],
     team_meetings: data.team_meetings ?? [],
+    colleagues: data.colleagues ?? [],
+    holidays: data.holidays ?? [],
+    closures: data.closures ?? [],
   }
 }
 

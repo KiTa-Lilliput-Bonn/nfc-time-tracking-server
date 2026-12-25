@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import Card from 'primevue/card'
 import type { MonthBalance } from '@/types/api'
+import { formatHoursHM } from '@/utils/hours'
 
 defineProps<{
   balance: MonthBalance
   title?: string
 }>()
 
+/** Stunden wie überall in der App als „h:mm“ (statt Dezimalzahl). */
 function fmt(n: number) {
-  return `${n >= 0 ? '' : ''}${n.toFixed(2)} h`
+  return formatHoursHM(n)
 }
 </script>
 
